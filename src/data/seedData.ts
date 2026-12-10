@@ -1,0 +1,312 @@
+import { AppDataState } from '../types/accounting';
+
+function daysAgoIso(daysAgo: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function createInitialSeedState(): AppDataState {
+  const now = Date.now();
+  return {
+    pens: [
+      {
+        id: 'pen-ramzi',
+        name: 'حوش رمزي',
+        breederName: 'رمزي السالمي',
+        breederSharePercent: 50,
+        partners: [
+          {
+            id: 'partner-ramzi-1',
+            name: 'أبو فيصل (الممول)',
+            capital: 0,
+            profitSharePercent: 60,
+          },
+          {
+            id: 'partner-ramzi-2',
+            name: 'عبدالرحمن الشهري',
+            capital: 0,
+            profitSharePercent: 40,
+          },
+        ],
+        durationDays: 60,
+        startDate: daysAgoIso(62),
+        notes: 'دورة نعيم حريات — جاهزة للتصفية والبيع',
+        createdAt: now - 86400000 * 62,
+        movements: [
+          {
+            id: 'mv-r-1',
+            type: 'capital',
+            date: daysAgoIso(62),
+            amount: 36000,
+            quantity: 0,
+            note: 'رأس مال افتتاحي — أبو فيصل',
+            partnerId: 'partner-ramzi-1',
+            createdAt: now - 86400000 * 62,
+          },
+          {
+            id: 'mv-r-2',
+            type: 'capital',
+            date: daysAgoIso(62),
+            amount: 24000,
+            quantity: 0,
+            note: 'مساهمة رأس مال — عبدالرحمن الشهري',
+            partnerId: 'partner-ramzi-2',
+            createdAt: now - 86400000 * 62 + 1000,
+          },
+          {
+            id: 'mv-r-3',
+            type: 'purchase',
+            date: daysAgoIso(62),
+            amount: 42000,
+            quantity: 45,
+            unitPrice: 933.33,
+            note: 'شراء 45 نعجة من سوق الخميس',
+            createdAt: now - 86400000 * 62 + 2000,
+          },
+          {
+            id: 'mv-r-4',
+            type: 'expense',
+            date: daysAgoIso(45),
+            amount: 5400,
+            quantity: 0,
+            note: 'علف شعير وبرسيم + نقل',
+            createdAt: now - 86400000 * 45,
+          },
+          {
+            id: 'mv-r-5',
+            type: 'expense',
+            date: daysAgoIso(30),
+            amount: 1200,
+            quantity: 0,
+            note: 'تحصين وعلاج بيطري',
+            createdAt: now - 86400000 * 30,
+          },
+          {
+            id: 'mv-r-6',
+            type: 'mortality',
+            date: daysAgoIso(25),
+            amount: 0,
+            quantity: 2,
+            note: 'نفوق رأسين',
+            createdAt: now - 86400000 * 25,
+          },
+          {
+            id: 'mv-r-7',
+            type: 'sale',
+            date: daysAgoIso(5),
+            amount: 34500,
+            quantity: 25,
+            unitPrice: 1380,
+            note: 'بيع دفعة أولى 25 نعجة للتاجر أبو طلال',
+            createdAt: now - 86400000 * 5,
+          },
+        ],
+      },
+      {
+        id: 'pen-barakah',
+        name: 'حوش البركة',
+        breederName: 'سعيد القحطاني',
+        breederSharePercent: 40,
+        partners: [
+          {
+            id: 'partner-barakah-1',
+            name: 'سلمان العتيبي',
+            capital: 0,
+            profitSharePercent: 100,
+          },
+        ],
+        durationDays: 70,
+        startDate: daysAgoIso(28),
+        notes: 'دورة تسمين 70 يوم',
+        createdAt: now - 86400000 * 28,
+        movements: [
+          {
+            id: 'mv-b-1',
+            type: 'capital',
+            date: daysAgoIso(28),
+            amount: 45000,
+            quantity: 0,
+            note: 'تمويل افتتاحي — سلمان العتيبي',
+            partnerId: 'partner-barakah-1',
+            createdAt: now - 86400000 * 28,
+          },
+          {
+            id: 'mv-b-2',
+            type: 'purchase',
+            date: daysAgoIso(28),
+            amount: 29400,
+            quantity: 30,
+            unitPrice: 980,
+            note: 'شراء 30 نعجة حري',
+            createdAt: now - 86400000 * 28 + 1000,
+          },
+          {
+            id: 'mv-b-3',
+            type: 'expense',
+            date: daysAgoIso(14),
+            amount: 3100,
+            quantity: 0,
+            note: 'أعلاف ومكعبات وماء',
+            createdAt: now - 86400000 * 14,
+          },
+        ],
+      },
+    ],
+    marketLedgers: [
+      {
+        id: 'mkt-thursday',
+        name: 'مشتريات سوق الخميس',
+        marketName: 'سوق الخميس - الباحة',
+        phone: '0554128890',
+        notes: 'توريدات النعاج الأسبوعية مع حساب الإيجار والرسوم لكل رأس',
+        createdAt: now - 86400000 * 10,
+        batches: [
+          {
+            id: 'batch-1',
+            date: daysAgoIso(10),
+            quantity: 18,
+            unitPrice: 920,
+            rentPerHead: 15,
+            feesPerHead: 10,
+            additionalExpenses: 350,
+            note: 'دفعة حريات طيبة',
+            sellerName: 'أبو ناصر',
+            createdAt: now - 86400000 * 10,
+          },
+          {
+            id: 'batch-2',
+            date: daysAgoIso(3),
+            quantity: 12,
+            unitPrice: 1050,
+            rentPerHead: 15,
+            feesPerHead: 10,
+            additionalExpenses: 200,
+            note: 'نعاج دفيع مختارة',
+            sellerName: 'مرزوق',
+            createdAt: now - 86400000 * 3,
+          },
+        ],
+      },
+      {
+        id: 'mkt-tuesday',
+        name: 'حساب سوق الثلاثاء',
+        marketName: 'سوق الثلاثاء المركزي',
+        phone: '0509834412',
+        notes: 'مشتريات سريعة بالطلب',
+        createdAt: now - 86400000 * 6,
+        batches: [
+          {
+            id: 'batch-3',
+            date: daysAgoIso(6),
+            quantity: 10,
+            unitPrice: 880,
+            rentPerHead: 12,
+            feesPerHead: 8,
+            additionalExpenses: 150,
+            note: 'دفعة رخال',
+            createdAt: now - 86400000 * 6,
+          },
+        ],
+      },
+    ],
+    debtAccounts: [
+      {
+        id: 'debt-1',
+        personName: 'أبو عبدالله المري',
+        phone: '0551902234',
+        notes: 'عميل شراء حلال بالآجل',
+        createdAt: now - 86400000 * 15,
+        transactions: [
+          {
+            id: 'dtx-1',
+            type: 'given',
+            date: daysAgoIso(15),
+            amount: 8500,
+            note: 'باقي قيمة 8 نعاج بالآجل',
+            createdAt: now - 86400000 * 15,
+          },
+          {
+            id: 'dtx-2',
+            type: 'received',
+            date: daysAgoIso(6),
+            amount: 3500,
+            note: 'دفعة أولى تحويل بنكي',
+            createdAt: now - 86400000 * 6,
+          },
+        ],
+      },
+      {
+        id: 'debt-2',
+        personName: 'مؤسسة البادية للأعلاف',
+        phone: '0538871100',
+        notes: 'مورد شعير وبرسيم',
+        createdAt: now - 86400000 * 9,
+        transactions: [
+          {
+            id: 'dtx-3',
+            type: 'received',
+            date: daysAgoIso(9),
+            amount: 4200,
+            note: 'توريد أعلاف بالآجل على الحساب',
+            createdAt: now - 86400000 * 9,
+          },
+          {
+            id: 'dtx-4',
+            type: 'given',
+            date: daysAgoIso(2),
+            amount: 1200,
+            note: 'دفعة مسددة للمؤسسة',
+            createdAt: now - 86400000 * 2,
+          },
+        ],
+      },
+      {
+        id: 'debt-3',
+        personName: 'خالد الدوسري',
+        phone: '0547710099',
+        notes: 'حساب منتهي ومصفّى',
+        createdAt: now - 86400000 * 20,
+        transactions: [
+          {
+            id: 'dtx-5',
+            type: 'given',
+            date: daysAgoIso(20),
+            amount: 2500,
+            note: 'سلفة عهدة نقل',
+            createdAt: now - 86400000 * 20,
+          },
+          {
+            id: 'dtx-6',
+            type: 'received',
+            date: daysAgoIso(12),
+            amount: 2500,
+            note: 'سداد كامل المبلغ نقداً',
+            createdAt: now - 86400000 * 12,
+          },
+        ],
+      },
+    ],
+    learnedWords: [],
+    chatMessages: [
+      {
+        id: 'msg-welcome',
+        role: 'assistant',
+        text: 'أهلاً بك في مِيزان الحلال. يعمل المساعد الذكي والقاموس المحاسبي محلياً بالكامل على جهازك دون إنترنت أو اشتراكات.\nاكتب أو تحدّث بجملة طبيعية مثل: "افتح حوش التلال المربي خالد والمالك فهد برأس مال 50 ألف ثم شراء 20 نعجة ب 20000" وسأنشئ الحساب وأحسب كل الأرصدة فوراً.',
+        timestamp: now,
+        badges: [
+          { label: 'فتح حوش رمزي', targetTab: 'pens', targetId: 'pen-ramzi' },
+          { label: 'سجلات شراء النعاج', targetTab: 'market' },
+        ],
+      },
+    ],
+    settings: {
+      currency: 'ريال',
+      defaultCycleDays: 60,
+      defaultBreederSharePercent: 50,
+    },
+  };
+}
