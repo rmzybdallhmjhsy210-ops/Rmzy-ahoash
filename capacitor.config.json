@@ -1,0 +1,8 @@
+{
+  "appId": "com.mizanalhalal.app",
+  "appName": "مِيزان الحلال",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  }
+}
