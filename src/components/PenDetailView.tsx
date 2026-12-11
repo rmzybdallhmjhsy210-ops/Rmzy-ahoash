@@ -13,6 +13,7 @@ import {
   formatArabicDate,
   formatMoney,
 } from '../utils/formatters';
+import { ConfirmDeleteModal } from './LuxuryModal';
 import { MovementFormModal, PenFormModal } from './PenModals';
 import { StatementShareModal } from './StatementShareModal';
 
@@ -47,6 +48,7 @@ export const PenDetailView: React.FC<PenDetailViewProps> = ({
   const [editingMovement, setEditingMovement] = useState<PenMovement | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [confirmDeletePen, setConfirmDeletePen] = useState(false);
+  const [deletingMovement, setDeletingMovement] = useState<PenMovement | null>(null);
 
   const metrics = calculatePenMetrics(pen);
 
@@ -161,30 +163,6 @@ export const PenDetailView: React.FC<PenDetailViewProps> = ({
             </button>
           </div>
         </div>
-
-        {confirmDeletePen && (
-          <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-[#B91C1C]">
-              هل أنت متأكد من حذف {pen.name} نهائياً بكل حركاته؟
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDeletePen(false)}
-                className="min-h-[36px] px-3 py-1 rounded-lg bg-white border border-[#E6E2DA] text-xs font-semibold cursor-pointer"
-              >
-                تراجع
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeletePen(pen.id)}
-                className="min-h-[36px] px-3 py-1 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
-              >
-                تأكيد الحذف
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Breeding Cycle Duration Bar */}
         <div className="pt-1 space-y-1.5">
@@ -426,7 +404,7 @@ export const PenDetailView: React.FC<PenDetailViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteMovement(mv.id)}
+                    onClick={() => setDeletingMovement(mv)}
                     aria-label={`حذف حركة ${mv.note || MOVEMENT_LABELS[mv.type]}`}
                     className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] cursor-pointer"
                   >
@@ -480,6 +458,28 @@ export const PenDetailView: React.FC<PenDetailViewProps> = ({
           title={`كشف حساب ${pen.name}`}
           statementText={buildPenStatementText(pen, currency)}
           onClose={() => setShowShareModal(false)}
+        />
+      )}
+
+      {confirmDeletePen && (
+        <ConfirmDeleteModal
+          title={`حذف ${pen.name}`}
+          message={`هل أنت متأكد من حذف «${pen.name}» نهائياً مع كافة حركاته؟ سيتم تحديث الأرصدة الإجمالية فوراً.`}
+          confirmLabel="حذف الحوش نهائياً"
+          onConfirm={() => onDeletePen(pen.id)}
+          onClose={() => setConfirmDeletePen(false)}
+        />
+      )}
+
+      {deletingMovement && (
+        <ConfirmDeleteModal
+          title="حذف الحركة المالية"
+          message={`هل تريد حذف حركة «${MOVEMENT_LABELS[deletingMovement.type]}»${
+            deletingMovement.note ? ` (${deletingMovement.note})` : ''
+          }؟ سيتم إعادة حساب تكلفة النعجة والرصيد والأرباح تلقائياً.`}
+          confirmLabel="حذف الحركة"
+          onConfirm={() => handleDeleteMovement(deletingMovement.id)}
+          onClose={() => setDeletingMovement(null)}
         />
       )}
     </div>

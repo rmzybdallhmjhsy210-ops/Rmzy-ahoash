@@ -154,3 +154,108 @@ test('market ledger & debt calculations update accurately on edit/delete', () =>
   const restored = parseBackupJson(json);
   assert.equal(restored.pens.length, debtOut.nextState.pens.length);
 });
+
+test('extracts clean entity names after باسم without preposition or filler pollution', () => {
+  const emptyState = createInitialSeedState();
+  // Remove حوش رمزي first to verify fresh creation
+  emptyState.pens = emptyState.pens.filter((p) => p.id !== 'pen-ramzi');
+
+  const out1 = executeChatCommand(emptyState, 'أنشئ حوش جديد باسم رمزي', '2026-12-10');
+  assert.equal(out1.unknownWords.length, 0);
+  const ramzi = out1.nextState.pens.find((p) => p.name === 'حوش رمزي');
+  assert.ok(ramzi, 'Should create "حوش رمزي" without "جديد" or "باسم"');
+  assert.equal(out1.nextState.pens.some((p) => p.name.includes('باسم') || p.name.includes('جديد')), false);
+
+  const out2 = executeChatCommand(out1.nextState, 'سجل حوش باسم عبده', '2026-12-10');
+  assert.equal(out2.unknownWords.length, 0);
+  assert.ok(out2.nextState.pens.some((p) => p.name === 'حوش عبده'), 'Should create "حوش عبده"');
+
+  const out3 = executeChatCommand(out2.nextState, 'افتح حساب باسم عبدالله', '2026-12-10');
+  assert.equal(out3.unknownWords.length, 0);
+  const abdullah = out3.nextState.debtAccounts.find((d) => d.personName === 'عبدالله');
+  assert.ok(abdullah, 'Should create debt account "عبدالله" cleanly');
+});
+
+test('chat edit and delete commands update movements, entities, and recalculate totals', () => {
+  let state = createInitialSeedState();
+
+  // Create حوش فتيني and record purchase + expense
+  let res = executeChatCommand(
+    state,
+    'أنشئ حوش جديد باسم فتيني برأس مال 60 ألف ثم شراء 20 نعجة ب 24000 و مصاريف علف 2000',
+    '2026-12-10'
+  );
+  state = res.nextState;
+  let fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
+  assert.ok(fatini, 'حوش فتيني should exist');
+  assert.equal(calculatePenMetrics(fatini).liveCount, 20);
+  assert.equal(calculatePenMetrics(fatini).purchaseCost, 24000);
+
+  // Edit latest movement amount globally ("عدّل مبلغ آخر حركة إلى 5000")
+  res = executeChatCommand(state, 'عدّل مبلغ آخر حركة إلى 5000', '2026-12-10');
+  state = res.nextState;
+  fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
+  assert.equal(calculatePenMetrics(fatini).totalExpenses, 5000);
+  assert.equal(calculatePenMetrics(fatini).capitalBalance, 60000 - 24000 - 5000);
+
+  // Delete purchase movement from حساب فتيني ("احذف عملية شراء النعاج من حساب فتيني")
+  res = executeChatCommand(state, 'احذف عملية شراء النعاج من حساب فتيني', '2026-12-10');
+  state = res.nextState;
+  fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
+  assert.equal(calculatePenMetrics(fatini).liveCount, 0);
+  assert.equal(calculatePenMetrics(fatini).purchaseCost, 0);
+  assert.equal(calculatePenMetrics(fatini).capitalBalance, 60000 - 5000);
+
+  // Edit entity name & duration
+  res = executeChatCommand(state, 'عدّل اسم حوش فتيني إلى حوش الفجر', '2026-12-10');
+  state = res.nextState;
+  assert.ok(state.pens.some((p) => p.name === 'حوش الفجر'));
+  assert.equal(state.pens.some((p) => p.name === 'حوش فتيني'), false);
+
+  res = executeChatCommand(state, 'عدّل مدة حوش الفجر إلى 75 يوم', '2026-12-10');
+  state = res.nextState;
+  assert.equal(state.pens.find((p) => p.name === 'حوش الفجر')!.durationDays, 75);
+
+  // Delete pen completely ("احذف حوش رمزي" & "احذف حوش الفجر")
+  res = executeChatCommand(state, 'احذف حوش رمزي', '2026-12-10');
+  state = res.nextState;
+  assert.equal(state.pens.some((p) => p.id === 'pen-ramzi'), false);
+
+  res = executeChatCommand(state, 'احذف حوش الفجر', '2026-12-10');
+  state = res.nextState;
+  assert.equal(state.pens.some((p) => p.name === 'حوش الفجر'), false);
+});
+
+test('action-mapped learned roles (name_marker, ignore_filler, delete) govern future commands', () => {
+  let state = createInitialSeedState();
+
+  // Add custom name_marker "يلقب" and ignore_filler "فضلا" to learnedWords
+  state = {
+    ...state,
+    learnedWords: [
+      { id: 'lw-m', word: 'يلقب', normalized: 'يلقب', category: 'name_marker', createdAt: Date.now() },
+      { id: 'lw-f', word: 'فضلا', normalized: 'فضلا', category: 'ignore_filler', createdAt: Date.now() },
+    ],
+  };
+
+  const created = executeChatCommand(state, 'افتح فضلا حوش يلقب الشموخ', '2026-12-10');
+  assert.equal(created.unknownWords.length, 0);
+  state = created.nextState;
+  assert.ok(state.pens.some((p) => p.name === 'حوش الشموخ'));
+  assert.equal(state.pens.some((p) => p.name.includes('يلقب') || p.name.includes('فضلا')), false);
+
+  // Unknown delete verb "كنسل" triggers prompt, then executes immediately once classified as 'delete'
+  const unknownDelete = executeChatCommand(state, 'كنسل حوش الشموخ', '2026-12-10');
+  assert.ok(unknownDelete.unknownWords.includes('كنسل'));
+
+  const deleted = learnWordAndRetry(
+    unknownDelete.nextState,
+    'كنسل',
+    'delete',
+    'كنسل حوش الشموخ',
+    '2026-12-10'
+  );
+  assert.equal(deleted.unknownWords.length, 0);
+  assert.equal(deleted.nextState.pens.some((p) => p.name === 'حوش الشموخ'), false);
+});
+

@@ -4,11 +4,13 @@ import {
   normalizeArabic,
   STOPWORDS_SET,
 } from '../data/arabicDictionary';
-import { LearnedWord } from '../types/accounting';
+import { DictActionRole, LearnedWord, PenMovementType } from '../types/accounting';
 import { extractNumbersFromArabic, toWesternDigits } from './arabicNumbers';
 
 export type ParsedClauseIntent =
   | 'create_pen'
+  | 'create_market'
+  | 'create_debt'
   | 'pen_capital'
   | 'pen_purchase'
   | 'pen_expense'
@@ -17,6 +19,10 @@ export type ParsedClauseIntent =
   | 'market_ledger'
   | 'debt_given'
   | 'debt_received'
+  | 'edit_entity'
+  | 'edit_movement'
+  | 'delete_entity'
+  | 'delete_movement'
   | 'inquiry'
   | 'unknown';
 
@@ -31,6 +37,11 @@ export interface ParsedClause {
   marketLedgerName?: string;
   marketName?: string;
   personName?: string;
+  targetEntityKind?: 'pen' | 'market' | 'debt';
+  targetMovementType?: PenMovementType;
+  isLatestTarget?: boolean;
+  editField?: 'amount' | 'name' | 'duration' | 'breeder_share' | 'breeder_name' | 'quantity';
+  newName?: string;
   amount?: number;
   quantity?: number;
   unitPrice?: number;
@@ -61,8 +72,230 @@ const NUMBER_WORDS_IGNORE = new Set(
   ].map(normalizeArabic)
 );
 
+const BOUNDARY_STOP_WORDS = new Set(
+  [
+    'المربي', 'مربي', 'الراعي', 'راعي', 'المالك', 'مالك', 'الممول', 'ممول',
+    'الشريك', 'شريك', 'برأس', 'براس', 'راس', 'رأس', 'تمويل', 'بمبلغ', 'مبلغ',
+    'بقيمة', 'بقيمه', 'لمدة', 'لمده', 'مدة', 'مده', 'نسبة', 'نسبه', 'بنسبة',
+    'بنسبه', 'بسعر', 'بكم', 'شراء', 'اشتريت', 'شريت', 'شرينا', 'بيع', 'بعت',
+    'بعنا', 'مصاريف', 'مصروف', 'صرف', 'صرفت', 'موت', 'مات', 'ماتت', 'نفوق',
+    'سلفة', 'سلفه', 'سلفت', 'دين', 'عهدة', 'عهده', 'دفعة', 'دفعه',
+    'إلى', 'الى', 'ثم', 'بعدها', 'بعدين', 'كذلك', 'بـ', 'يوم', 'أيام', 'ايام',
+  ].map(normalizeArabic)
+);
+
+const GENERIC_WRAPPER_WORDS = new Set(
+  [
+    'حوش', 'الحوش', 'مراح', 'المراح', 'زريبة', 'زريبه', 'الزريبه', 'حظيرة', 'حظيره', 'الحظيره',
+    'حساب', 'الحساب', 'دفتر', 'الدفتر', 'سجل', 'السجل', 'شخص', 'الشخص',
+    'عملية', 'عمليه', 'العملية', 'العمليه', 'حركة', 'حركه', 'الحركة', 'الحركه',
+    'معاملة', 'معامله', 'المعاملة', 'المعامله', 'جديد', 'جديده', 'جديدة',
+    'قم', 'الاخير', 'الأخير', 'الاخيرة', 'الأخيرة', 'اخر', 'آخر',
+    'مبلغ', 'قيمة', 'قيمه', 'اسم', 'باسم', 'بإسم', 'أسم', 'لـ', 'لي', 'من', 'في', 'عن', 'على',
+  ].map(normalizeArabic)
+);
+
 const ACTION_OR_ROLE_STOP_REGEX =
-  /(?:المربي|المالك|الممول|الشريك|برأس|براس|بمبلغ|بقيمة|بقيمه|ثم|وشراء|ومصاريف|وموت|ونفوق|وبعت|وسدد|بـ|ب\s+\d|لمدة|لمده|مدة|مده|في\s+سوق|من\s+حوش|لحوش|في\s+حوش|على\s+حوش)/;
+  /(?:المربي|مربي|الراعي|راعي|المالك|مالك|الممول|ممول|الشريك|شريك|برأس|براس|راس\s*مال|رأس\s*مال|تمويل|بمبلغ|بقيمة|بقيمه|ثم|وشراء|ومصاريف|وموت|ونفوق|وبعت|وسدد|بـ|ب\s+\d|لمدة|لمده|مدة|مده|بنسبة|نسبة|في\s+سوق|من\s+حوش|لحوش|في\s+حوش|على\s+حوش|إلى|الى)/;
+
+function getRoleWordsSet(learnedWords: LearnedWord[], role: DictActionRole): Set<string> {
+  const words = new Set<string>();
+  for (const entry of BUILTIN_DICTIONARY) {
+    if (entry.category === role && !entry.normalized.includes(' ')) {
+      words.add(entry.normalized);
+    }
+  }
+  for (const lw of learnedWords) {
+    if (lw.category === role) {
+      for (const part of lw.normalized.split(/\s+/)) {
+        if (part) words.add(part);
+      }
+    }
+  }
+  return words;
+}
+
+export function stripEntityPrefix(name: string): string {
+  return normalizeArabic(name)
+    .replace(/^(?:حوش|الحوش|مراح|المراح|زريبه|الزريبه|حظيره|الحظيره|حساب|الحساب|دفتر|الدفتر|سجل|السجل|مشتريات)\s+/g, '')
+    .trim();
+}
+
+function matchExistingEntityName(
+  candidate: string,
+  existingNames: string[],
+  allowTokenSubset: boolean
+): string | undefined {
+  const normCand = normalizeArabic(candidate);
+  const baseCand = stripEntityPrefix(candidate);
+  if (!baseCand) return undefined;
+
+  // 1. Exact full or stripped match (highest precision — avoids "عبدالله" matching "عبده")
+  for (const existing of existingNames) {
+    const normEx = normalizeArabic(existing);
+    const baseEx = stripEntityPrefix(existing);
+    if (normEx === normCand || (baseEx && baseEx === baseCand)) {
+      return existing;
+    }
+  }
+
+  // 2. Whole-word token match if allowed (e.g. "أبو عبدالله" -> "أبو عبدالله المري")
+  if (allowTokenSubset && baseCand.length >= 2) {
+    const candTokens = baseCand.split(/\s+/).filter(Boolean);
+    for (const existing of existingNames) {
+      const exTokens = stripEntityPrefix(existing).split(/\s+/).filter(Boolean);
+      if (
+        candTokens.length > 0 &&
+        candTokens.every((t) => exTokens.includes(t))
+      ) {
+        return existing;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function cleanTokensList(
+  tokens: string[],
+  stripSet: Set<string>,
+  kind: 'pen' | 'market' | 'debt' | 'generic',
+  maxWords: number = 3
+): string | undefined {
+  const collected: string[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i].replace(/[,،.;:!?]+/g, '').trim();
+    if (!raw) continue;
+    const norm = normalizeArabic(raw);
+
+    // Stop if number or boundary stop word
+    if (/\d|[٠-٩]/.test(raw) || NUMBER_WORDS_IGNORE.has(norm)) {
+      break;
+    }
+    if (BOUNDARY_STOP_WORDS.has(norm)) {
+      break;
+    }
+    if (norm === 'و' && i + 1 < tokens.length) {
+      const nextNorm = normalizeArabic(tokens[i + 1]);
+      if (BOUNDARY_STOP_WORDS.has(nextNorm) || stripSet.has(nextNorm)) {
+        break;
+      }
+    }
+
+    // Check if leading filler/command/preposition/wrapper should be skipped before first real name token
+    if (collected.length === 0) {
+      const bareForPrep =
+        norm.length > 2 && ['ل', 'ب', 'و', 'ف'].includes(norm[0]) && stripSet.has(norm.slice(1))
+          ? norm.slice(1)
+          : norm;
+
+      if (kind === 'market' && (norm === 'سوق' || norm === 'السوق')) {
+        collected.push(raw);
+        continue;
+      }
+
+      if (stripSet.has(norm) || stripSet.has(bareForPrep)) {
+        continue;
+      }
+
+      // Strip single leading preposition 'ل' if attached to an existing/clean name like 'لرمزي'
+      if (raw.startsWith('ل') && raw.length >= 4 && !raw.startsWith('لا')) {
+        // Only strip 'ل' when not a common name starting with ل like 'ليلى'
+        // Wait: better to leave 'ل' unless preceded by nothing and user wrote 'لرمزي'
+      }
+    } else {
+      // After collecting at least 1 name token, stop if we hit a filler/command/verb
+      if (stripSet.has(norm)) {
+        break;
+      }
+    }
+
+    collected.push(raw);
+    if (collected.length >= maxWords) break;
+  }
+
+  const joined = collected.join(' ').trim();
+  return joined.length >= 2 ? joined : undefined;
+}
+
+function buildDynamicStripSet(learnedWords: LearnedWord[]): {
+  nameMarkers: Set<string>;
+  ignoreFillers: Set<string>;
+  createWords: Set<string>;
+  editWords: Set<string>;
+  deleteWords: Set<string>;
+  fullStripSet: Set<string>;
+} {
+  const nameMarkers = getRoleWordsSet(learnedWords, 'name_marker');
+  ['باسم', 'بإسم', 'اسم', 'أسم', 'اسمه', 'اسمها', 'تسميه', 'مسمي', 'يدعي', 'تسمي'].forEach((w) =>
+    nameMarkers.add(normalizeArabic(w))
+  );
+
+  const ignoreFillers = getRoleWordsSet(learnedWords, 'ignore_filler');
+  const createWords = getRoleWordsSet(learnedWords, 'create_open');
+  const editWords = getRoleWordsSet(learnedWords, 'edit');
+  const deleteWords = getRoleWordsSet(learnedWords, 'delete');
+
+  const fullStripSet = new Set<string>([
+    ...STOPWORDS_SET,
+    ...GENERIC_WRAPPER_WORDS,
+    ...nameMarkers,
+    ...ignoreFillers,
+    ...createWords,
+    ...editWords,
+    ...deleteWords,
+  ]);
+
+  return {
+    nameMarkers,
+    ignoreFillers,
+    createWords,
+    editWords,
+    deleteWords,
+    fullStripSet,
+  };
+}
+
+function extractNameViaMarkersOrAnchor(
+  text: string,
+  kind: 'pen' | 'market' | 'debt' | 'generic',
+  learnedWords: LearnedWord[],
+  anchorRegex?: RegExp
+): string | undefined {
+  const { nameMarkers, fullStripSet } = buildDynamicStripSet(learnedWords);
+  const tokens = text.split(/\s+/).filter(Boolean);
+
+  // 1. Check explicit name marker ("باسم X", "اسم X", or user-learned name_marker)
+  for (let i = 0; i < tokens.length; i++) {
+    const cleanTok = tokens[i].replace(/[,،.;:!?]+/g, '');
+    const norm = normalizeArabic(cleanTok);
+    const bareB = norm.length > 2 && norm.startsWith('ب') ? norm.slice(1) : norm;
+
+    if (nameMarkers.has(norm) || nameMarkers.has(bareB)) {
+      const afterMarker = tokens.slice(i + 1);
+      const extracted = cleanTokensList(afterMarker, fullStripSet, kind);
+      if (extracted) return extracted;
+    }
+  }
+
+  // 2. Fallback to keyword anchor
+  if (anchorRegex) {
+    const m = text.match(anchorRegex);
+    if (m && m[1]) {
+      let segment = m[1].trim();
+      const stopMatch = segment.match(ACTION_OR_ROLE_STOP_REGEX);
+      if (stopMatch && stopMatch.index !== undefined && stopMatch.index > 0) {
+        segment = segment.slice(0, stopMatch.index).trim();
+      }
+      const segTokens = segment.split(/\s+/).filter(Boolean);
+      const extracted = cleanTokensList(segTokens, fullStripSet, kind);
+      if (extracted) return extracted;
+    }
+  }
+
+  return undefined;
+}
 
 function cleanEntityPhrase(raw: string): string {
   return raw
@@ -76,9 +309,8 @@ function splitCompoundInput(input: string): string[] {
     .replace(/[\n\r]+/g, ' ثم ')
     .replace(/[،؛]/g, ' ثم ');
 
-  // Split on explicit sequence connectors: "ثم", "بعدها", "بعدين", or " و " followed by an action verb/noun
   const actionStartPattern =
-    /\s+(?:ثم|بعدها|بعدين|كذلك)\s+|\s+و\s*(?=(?:شراء|اشتريت|شريت|مصاريف|مصروف|صرف|صرفت|موت|مات|ماتت|نفوق|بيع|بعت|بعنا|تمويل|راسمال|راس\s*مال|سلف|سلفت|اعطيت|عطيت|سدد|استلمت|الايجار|الإيجار|الرسوم|المصاريف))/g;
+    /\s+(?:ثم|بعدها|بعدين|كذلك)\s+|\s+و\s*(?=(?:شراء|اشتريت|شريت|مصاريف|مصروف|صرف|صرفت|موت|مات|ماتت|نفوق|بيع|بعت|بعنا|تمويل|راسمال|راس\s*مال|سلف|سلفت|اعطيت|عطيت|سدد|استلمت|الايجار|الإيجار|الرسوم|احذف|حذف|عدل|عدّل|تعديل|افتح|انشئ))/g;
 
   const rawParts = normalizedSeparators
     .split(actionStartPattern)
@@ -96,7 +328,6 @@ function extractEntityAfterKeyword(text: string, pattern: RegExp): string | unde
   if (stopMatch && stopMatch.index !== undefined && stopMatch.index > 0) {
     captured = captured.slice(0, stopMatch.index).trim();
   }
-  // Remove trailing single 'و'
   captured = captured.replace(/\s+و$/g, '').trim();
   return captured.length >= 2 ? captured : undefined;
 }
@@ -108,9 +339,8 @@ function lookupWordCategory(
   const norm = normalizeArabic(rawWord);
   if (!norm) return null;
 
-  // Strip single-char prepositions like ب / ل / و / ف if the stem is in dictionary
   const candidates = [norm];
-  if (norm.length > 3 && ['ب', 'ل', 'و', 'ف', 'ك'].includes(norm[0])) {
+  if (norm.length > 2 && ['ب', 'ل', 'و', 'ف', 'ك'].includes(norm[0])) {
     candidates.push(norm.slice(1));
   }
   if (norm.length > 4 && norm.startsWith('ال')) {
@@ -139,25 +369,31 @@ function detectUnknownWords(
     }
   }
 
-  const tokens = clauseText.match(/[\u0600-\u06FF]{3,}/g) ?? [];
+  const tokens = clauseText.match(/[\u0600-\u06FF]{2,}/g) ?? [];
   const unknowns: string[] = [];
   const seen = new Set<string>();
 
   for (const tok of tokens) {
     const norm = normalizeArabic(tok);
-    if (!norm || seen.has(norm)) continue;
+    if (!norm || seen.has(norm) || norm.length < 2) continue;
     if (STOPWORDS_SET.has(norm) || NUMBER_WORDS_IGNORE.has(norm)) continue;
     if (knownNameTokens.has(norm)) continue;
 
-    // Strip leading و / ب / ل for name or dictionary check
-    const stripped = norm.length > 3 && ['و', 'ب', 'ل', 'ف'].includes(norm[0]) ? norm.slice(1) : norm;
-    if (STOPWORDS_SET.has(stripped) || NUMBER_WORDS_IGNORE.has(stripped) || knownNameTokens.has(stripped)) {
+    const stripped =
+      norm.length > 2 && ['و', 'ب', 'ل', 'ف'].includes(norm[0]) ? norm.slice(1) : norm;
+    if (
+      STOPWORDS_SET.has(stripped) ||
+      NUMBER_WORDS_IGNORE.has(stripped) ||
+      knownNameTokens.has(stripped)
+    ) {
       continue;
     }
 
+    // Ignore 2-letter prepositions/pronouns
+    if (norm.length <= 2 && !lookupWordCategory(tok, learnedWords)) continue;
+
     const cat = lookupWordCategory(tok, learnedWords);
     if (!cat) {
-      // Check if any built-in multi-word phrase contains this token
       const inMultiWord = BUILTIN_DICTIONARY.some(
         (e) => e.normalized.includes(' ') && e.normalized.split(' ').includes(norm)
       );
@@ -169,6 +405,25 @@ function detectUnknownWords(
   }
 
   return unknowns;
+}
+
+function detectTargetMovementType(normClause: string): PenMovementType | undefined {
+  if (/(?:شراء|اشتريت|شريت|نعاج|نعجه|غنم)/.test(normClause) && !/(?:بيع|بعت)/.test(normClause)) {
+    return 'purchase';
+  }
+  if (/(?:بيع|بعت|مبيعات)/.test(normClause)) {
+    return 'sale';
+  }
+  if (/(?:مصروف|مصاريف|علف|شعير|برسيم|نقل|علاج|رسوم|ايجار)/.test(normClause)) {
+    return 'expense';
+  }
+  if (/(?:موت|نفوق|مات|هلك)/.test(normClause)) {
+    return 'mortality';
+  }
+  if (/(?:راس\s*مال|راسمال|تمويل|ايداع)/.test(normClause)) {
+    return 'capital';
+  }
+  return undefined;
 }
 
 export function parseArabicCommand(
@@ -183,27 +438,36 @@ export function parseArabicCommand(
   const rawClauses = splitCompoundInput(input);
   const parsedClauses: ParsedClause[] = [];
   const allUnknownWords = new Set<string>();
+  const { nameMarkers, createWords, editWords, deleteWords, fullStripSet } =
+    buildDynamicStripSet(learnedWords);
 
   let globalPenName: string | undefined;
   let globalMarketName: string | undefined;
   let globalPersonName: string | undefined;
 
-  // Pre-scan known pen/market/person names across whole input
+  // Pre-scan known pen/market/person names across whole input using whole-word matching
   const normInput = normalizeArabic(input);
+  const inputTokens = normInput.split(/\s+/).filter(Boolean);
   for (const pName of existingContext.penNames) {
-    if (normInput.includes(normalizeArabic(pName))) {
+    const base = stripEntityPrefix(pName);
+    if (normInput.includes(normalizeArabic(pName)) || (base && inputTokens.includes(base))) {
       globalPenName = pName;
       break;
     }
   }
   for (const mName of existingContext.marketNames) {
-    if (normInput.includes(normalizeArabic(mName))) {
+    const base = stripEntityPrefix(mName);
+    if (normInput.includes(normalizeArabic(mName)) || (base && inputTokens.includes(base))) {
       globalMarketName = mName;
       break;
     }
   }
   for (const perName of existingContext.personNames) {
-    if (normInput.includes(normalizeArabic(perName))) {
+    const perTokens = normalizeArabic(perName).split(/\s+/).filter(Boolean);
+    if (
+      normInput.includes(normalizeArabic(perName)) ||
+      (perTokens.length > 0 && perTokens.every((t) => inputTokens.includes(t)))
+    ) {
       globalPersonName = perName;
       break;
     }
@@ -212,28 +476,139 @@ export function parseArabicCommand(
   for (const clauseText of rawClauses) {
     const normClause = normalizeArabic(clauseText);
     const numbers = extractNumbersFromArabic(clauseText);
+    const clauseTokens = normClause.split(/\s+/).filter(Boolean);
 
-    // Extract explicit pen name: "حوش X"
-    let penName = extractEntityAfterKeyword(
-      clauseText,
-      /(?:حوش|مراح|زريبة|زريبه)\s+([^\d،,\n]+?)(?=\s+(?:المربي|المالك|الممول|الشريك|برأس|براس|لمدة|لمده|مدة|مده|بمبلغ|ثم|و\s*(?:شراء|مصاريف|موت|بيع)|$))/
-    );
-    if (!penName) {
-      const mPen = clauseText.match(/(?:حوش|مراح)\s+([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+)?)/);
-      if (mPen && mPen[1]) {
-        const candidate = cleanEntityPhrase(mPen[1]);
-        if (candidate && !STOPWORDS_SET.has(normalizeArabic(candidate))) {
-          penName = candidate;
-        }
+    // Classify tokens via dictionary + learned words
+    const categoryHits = new Map<string, number>();
+    for (const tok of clauseTokens) {
+      const cat = lookupWordCategory(tok, learnedWords);
+      if (cat) {
+        categoryHits.set(cat, (categoryHits.get(cat) ?? 0) + 1);
       }
     }
-    if (penName) {
-      // Check if an existing pen name matches prefix
-      const matchedExisting = existingContext.penNames.find(
-        (p) => normalizeArabic(p) === normalizeArabic(penName!) || normalizeArabic(penName!).includes(normalizeArabic(p))
+    for (const entry of BUILTIN_DICTIONARY) {
+      if (entry.normalized.includes(' ') && normClause.includes(entry.normalized)) {
+        categoryHits.set(entry.category, (categoryHits.get(entry.category) ?? 0) + 2);
+      }
+    }
+
+    const hasCreateVerb =
+      categoryHits.has('create_open') ||
+      clauseTokens.some((t) => createWords.has(t));
+    const hasEditVerb =
+      categoryHits.has('edit') ||
+      clauseTokens.some((t) => editWords.has(t)) ||
+      /(?:عدل|تعديل|غير|تغيير|صحح|حدث|بدل)/.test(normClause);
+    const hasDeleteVerb =
+      categoryHits.has('delete') ||
+      clauseTokens.some((t) => deleteWords.has(t)) ||
+      /(?:احذف|حذف|امسح|مسح|شطب|ازل|ازاله|الغي|الغاء|شيل)/.test(normClause);
+
+    const mentionsPenNoun = /(?:حوش|الحوش|مراح|المراح|زريبه|الزريبه|حظيره|الحظيره)/.test(normClause);
+    const mentionsMarketNoun = /(?:دفتر\s*سوق|حساب\s*سوق|سجل\s*سوق|دفتر\s*نعاج|دفتر|في\s+سوق|سوق\s+)/.test(
+      normClause
+    );
+    const mentionsAccountNoun = /(?:حساب|الحساب|شخص|ذمه|سلفه|دين)/.test(normClause);
+    const isLatestTarget = /(?:اخر\s*حركه|اخر\s*عمليه|اخر\s*معامله|الحركه\s*الاخيره|الاخيره)/.test(
+      normClause
+    );
+
+    // Extract clean names BEFORE setting intent
+    let penName: string | undefined;
+    let marketLedgerName: string | undefined;
+    let marketName: string | undefined;
+    let personName: string | undefined;
+    let newName: string | undefined;
+
+    // For edit clauses with "إلى ...", split into target side (before إلى) and value side (after إلى)
+    const intoSplit = clauseText.split(/\s+(?:إلى|الى|ليصبح|لتصبح)\s+/);
+    const targetSideText = intoSplit.length > 1 ? intoSplit[0] : clauseText;
+    const valueSideText = intoSplit.length > 1 ? intoSplit.slice(1).join(' إلى ').trim() : '';
+
+    if (mentionsPenNoun) {
+      const extracted = extractNameViaMarkersOrAnchor(
+        targetSideText,
+        'pen',
+        learnedWords,
+        /(?:حوش|الحوش|مراح|المراح|زريبة|زريبه|حظيرة|حظيره)\s+([^\d،,\n]+)/
       );
-      if (matchedExisting) penName = matchedExisting;
-      globalPenName = penName;
+      if (extracted) {
+        const matched = matchExistingEntityName(
+          extracted,
+          existingContext.penNames,
+          !hasCreateVerb
+        );
+        penName = matched || extracted;
+        globalPenName = penName;
+      }
+    }
+
+    if (mentionsMarketNoun && !mentionsPenNoun) {
+      marketLedgerName = extractNameViaMarkersOrAnchor(
+        targetSideText,
+        'market',
+        learnedWords,
+        /(?:دفتر\s*سوق|دفتر|حساب\s*سوق|سجل\s*سوق)\s+([^\d،,\n]+)/
+      );
+      marketName = extractEntityAfterKeyword(
+        targetSideText,
+        /(?:في\s+سوق|سوق)\s+([^\d،,\n]+?)(?=\s+(?:شراء|اشتريت|بسعر|ثم|و|$))/
+      );
+      if (marketLedgerName) {
+        const matchedM = matchExistingEntityName(
+          marketLedgerName,
+          existingContext.marketNames,
+          !hasCreateVerb
+        );
+        marketLedgerName = matchedM || marketLedgerName;
+        globalMarketName = marketLedgerName;
+      } else if (marketName && !globalMarketName) {
+        const matchedMarket = matchExistingEntityName(
+          marketName,
+          existingContext.marketNames,
+          true
+        );
+        if (matchedMarket) globalMarketName = matchedMarket;
+      }
+    }
+
+    if (!mentionsPenNoun && !mentionsMarketNoun) {
+      // Check if an account/person name is mentioned via marker or anchor ("افتح حساب باسم عبدالله", "احذف عملية شراء النعاج من حساب فتيني", "احذف حساب خالد الدوسري", "أعطيت خالد سلفة 1500")
+      const extractedPerson = extractNameViaMarkersOrAnchor(
+        targetSideText,
+        'debt',
+        learnedWords,
+        /(?:حساب\s*شخص|حساب|الحساب|اعطيت|أعطيت|عطيت|سلفت|أقرضت|اقرضت|حولت\s*لـ?|دفعت\s*لـ?|سدد|استلمت\s*من|قبضت\s*من|رجعلي|رجع\s*لي|ديون|كم\s*باقي\s*على|كم\s*باقي\s*عند)\s+([^\d،,\n]+)/
+      );
+      if (extractedPerson) {
+        // Could "حساب فتيني" actually refer to an existing Pen named "حوش فتيني"?
+        const matchedPenFromAccount = matchExistingEntityName(
+          extractedPerson,
+          existingContext.penNames,
+          true
+        );
+        const matchedMarketFromAccount = matchExistingEntityName(
+          extractedPerson,
+          existingContext.marketNames,
+          true
+        );
+        const matchedDebt = matchExistingEntityName(
+          extractedPerson,
+          existingContext.personNames,
+          !hasCreateVerb
+        );
+
+        if ((hasDeleteVerb || hasEditVerb) && matchedPenFromAccount && !matchedDebt) {
+          penName = matchedPenFromAccount;
+          globalPenName = penName;
+        } else if ((hasDeleteVerb || hasEditVerb) && matchedMarketFromAccount && !matchedDebt) {
+          marketLedgerName = matchedMarketFromAccount;
+          globalMarketName = marketLedgerName;
+        } else {
+          personName = matchedDebt || extractedPerson;
+          globalPersonName = personName;
+        }
+      }
     }
 
     const breederName = extractEntityAfterKeyword(
@@ -246,77 +621,89 @@ export function parseArabicCommand(
       /(?:المالك|مالك|الممول|ممول|الشريك|شريك)\s+([^\d،,\n]+?)(?=\s+(?:برأس|براس|راس\s*مال|رأس\s*مال|تمويل|لمدة|لمده|مدة|مده|ثم|$))/
     );
 
-    // Market ledger extraction
-    let marketLedgerName = extractEntityAfterKeyword(
-      clauseText,
-      /(?:دفتر\s*سوق|دفتر|حساب\s*سوق|سجل\s*سوق)\s+([^\d،,\n]+?)(?=\s+(?:في\s+سوق|سوق|شراء|اشتريت|بسعر|ثم|$))/
-    );
-    const marketName = extractEntityAfterKeyword(
-      clauseText,
-      /(?:في\s+سوق|سوق)\s+([^\d،,\n]+?)(?=\s+(?:شراء|اشتريت|بسعر|ثم|و|$))/
-    );
-    if (marketLedgerName) globalMarketName = marketLedgerName;
-    else if (marketName && !globalMarketName) {
-      const matchedMarket = existingContext.marketNames.find((m) =>
-        normalizeArabic(m).includes(normalizeArabic(marketName))
-      );
-      if (matchedMarket) globalMarketName = matchedMarket;
-    }
-
-    // Person name extraction for debts ("اعطيت خالد", "سلفت ابو عبدالله", "سدد خالد")
-    let personName = extractEntityAfterKeyword(
-      clauseText,
-      /(?:اعطيت|أعطيت|عطيت|سلفت|أقرضت|اقرضت|حولت\s*ل|دفعت\s*ل|سدد|استلمت\s*من|قبضت\s*من|رجعلي|رجع\s*لي|ديون|حساب|كم\s*باقي\s*على|كم\s*باقي\s*عند)\s+([^\d،,\n]+?)(?=\s+(?:سلفة|سلفه|دين|عهدة|عهده|دفعة|دفعه|بمبلغ|مبلغ|بقيمة|ثم|$))/
-    );
-    if (personName) {
-      // Avoid confusing pen name or market name for person name
-      const normP = normalizeArabic(personName);
-      if (
-        normP.startsWith('حوش') ||
-        normP.startsWith('سوق') ||
-        (globalPenName && normP.includes(normalizeArabic(globalPenName)))
-      ) {
-        personName = undefined;
-      } else {
-        const matchedExistingPerson = existingContext.personNames.find(
-          (p) => normalizeArabic(p) === normP || normP.includes(normalizeArabic(p))
-        );
-        if (matchedExistingPerson) personName = matchedExistingPerson;
-        globalPersonName = personName;
-      }
-    }
-
-    // Classify intent using dictionary + learned words
-    const tokens = clauseText.match(/[\u0600-\u06FF]+/g) ?? [];
-    const categoryHits = new Map<string, number>();
-    for (const tok of tokens) {
-      const cat = lookupWordCategory(tok, learnedWords);
-      if (cat) {
-        categoryHits.set(cat, (categoryHits.get(cat) ?? 0) + 1);
-      }
-    }
-
-    // Also check multi-word dictionary phrases
-    for (const entry of BUILTIN_DICTIONARY) {
-      if (entry.normalized.includes(' ') && normClause.includes(entry.normalized)) {
-        categoryHits.set(entry.category, (categoryHits.get(entry.category) ?? 0) + 2);
-      }
-    }
-
-    const isCreatePenVerb = /(?:افتح|فتح|انشئ|إنشاء|انشاء|اسس|تاسيس|تأسيس)\s+(?:حوش|مراح|زريبة|زريبه)/.test(
-      normClause
-    );
-    const isMarketCreateOrEntry =
-      /(?:دفتر\s*سوق|سجل\s*سوق|دفتر\s*نعاج|في\s+سوق|الايجار|الإيجار|الرسوم)/.test(normClause) &&
-      !isCreatePenVerb;
-
+    // Determine exact intent
     let intent: ParsedClauseIntent = 'unknown';
+    let targetEntityKind: 'pen' | 'market' | 'debt' | undefined;
+    let targetMovementType: PenMovementType | undefined;
+    let editField: ParsedClause['editField'];
 
-    if (categoryHits.has('inquiry') && !isCreatePenVerb && !/(?:اشتريت|شراء|بعت|بيع|صرفت|مات|ماتت|نفوق|اعطيت|سلفت|سدد)/.test(normClause)) {
+    const isMarketEntry =
+      mentionsMarketNoun &&
+      !mentionsPenNoun &&
+      (/(?:دفتر\s*سوق|سجل\s*سوق|دفتر\s*نعاج|في\s+سوق|الايجار|الإيجار|الرسوم)/.test(normClause) ||
+        Boolean(marketLedgerName));
+
+    if (hasDeleteVerb) {
+      targetMovementType = detectTargetMovementType(normClause);
+      const mentionsMovementWord =
+        isLatestTarget ||
+        Boolean(targetMovementType) ||
+        /(?:عمليه|حركه|معامله|دفعه)/.test(normClause);
+
+      if (mentionsMovementWord && (isLatestTarget || targetMovementType)) {
+        intent = 'delete_movement';
+      } else {
+        intent = 'delete_entity';
+        if (mentionsPenNoun || (penName && !personName && !marketLedgerName)) {
+          targetEntityKind = 'pen';
+        } else if (mentionsMarketNoun || (marketLedgerName && !personName)) {
+          targetEntityKind = 'market';
+        } else if (mentionsAccountNoun || personName) {
+          targetEntityKind = 'debt';
+        }
+      }
+    } else if (hasEditVerb) {
+      const mentionsNameEdit = /(?:اسم|تسميه|مسمي)/.test(normClause) && Boolean(valueSideText);
+      const mentionsDurationEdit = /(?:مده|لمده|ايام|فتره)/.test(normClause);
+      const mentionsShareEdit = /(?:نسبه|بنسبه|حصه)/.test(normClause);
+      const mentionsBreederEdit = /(?:مربي|المربي)/.test(normClause) && !mentionsShareEdit;
+      const mentionsQuantityEdit = /(?:عدد|رؤوس|نعاج|كميه)/.test(normClause) && !/(?:مبلغ|سعر|قيمه)/.test(normClause);
+
+      targetMovementType = detectTargetMovementType(normClause);
+
+      if (mentionsNameEdit && valueSideText) {
+        intent = 'edit_entity';
+        editField = 'name';
+        const valTokens = valueSideText.split(/\s+/).filter(Boolean);
+        newName = cleanTokensList(
+          valTokens,
+          fullStripSet,
+          mentionsPenNoun ? 'pen' : mentionsMarketNoun ? 'market' : 'debt'
+        );
+        if (mentionsPenNoun && newName && !newName.startsWith('حوش')) {
+          newName = `حوش ${newName}`;
+        }
+        targetEntityKind = mentionsPenNoun ? 'pen' : mentionsMarketNoun ? 'market' : 'debt';
+      } else if (mentionsDurationEdit) {
+        intent = 'edit_entity';
+        editField = 'duration';
+        targetEntityKind = 'pen';
+      } else if (mentionsShareEdit) {
+        intent = 'edit_entity';
+        editField = 'breeder_share';
+        targetEntityKind = 'pen';
+      } else if (mentionsBreederEdit && valueSideText) {
+        intent = 'edit_entity';
+        editField = 'breeder_name';
+        targetEntityKind = 'pen';
+        newName = cleanEntityPhrase(valueSideText);
+      } else {
+        intent = 'edit_movement';
+        editField = mentionsQuantityEdit ? 'quantity' : 'amount';
+      }
+    } else if (
+      categoryHits.has('inquiry') &&
+      !hasCreateVerb &&
+      !/(?:اشتريت|شراء|بعت|بيع|صرفت|مات|ماتت|نفوق|اعطيت|سلفت|سدد)/.test(normClause)
+    ) {
       intent = 'inquiry';
-    } else if (isCreatePenVerb) {
+    } else if (hasCreateVerb && mentionsPenNoun) {
       intent = 'create_pen';
-    } else if (isMarketCreateOrEntry) {
+    } else if (hasCreateVerb && mentionsMarketNoun) {
+      intent = numbers.length > 0 ? 'market_ledger' : 'create_market';
+    } else if (hasCreateVerb && mentionsAccountNoun && !mentionsPenNoun && !mentionsMarketNoun && numbers.length === 0) {
+      intent = 'create_debt';
+    } else if (isMarketEntry) {
       intent = 'market_ledger';
     } else if (categoryHits.has('mortality') || /(?:موت|مات|ماتت|نفوق|نافق|هلك)/.test(normClause)) {
       intent = 'pen_mortality';
@@ -359,13 +746,15 @@ export function parseArabicCommand(
     let feesPerHead: number | undefined;
     let additionalExpenses: number | undefined;
 
-    // Specific labeled numbers in market/pen clauses
-    const durationMatch = toWesternDigits(clauseText).match(/(?:لمدة|لمده|مدة|مده)\s*(\d+)\s*(?:يوم|ايام|أيام)?/);
+    const durationMatch = toWesternDigits(clauseText).match(/(?:لمدة|لمده|مدة|مده|إلى|الى)\s*(\d+)\s*(?:يوم|ايام|أيام)/);
     if (durationMatch) {
       durationDays = parseInt(durationMatch[1], 10);
+    } else {
+      const dMatch2 = toWesternDigits(clauseText).match(/(?:لمدة|لمده|مدة|مده)\s*(\d+)/);
+      if (dMatch2) durationDays = parseInt(dMatch2[1], 10);
     }
 
-    const shareMatch = toWesternDigits(clauseText).match(/(?:نسبة|نسبه|بنسبة|بنسبه)\s*(?:المربي\s*)?(\d+)\s*%?/);
+    const shareMatch = toWesternDigits(clauseText).match(/(?:نسبة|نسبه|بنسبة|بنسبه)\s*(?:المربي\s*)?(?:في\s+[\u0600-\u06FF\s]+)?(?:إلى|الى)?\s*(\d+)\s*%?/);
     if (shareMatch) {
       breederSharePercent = parseInt(shareMatch[1], 10);
     }
@@ -398,18 +787,32 @@ export function parseArabicCommand(
         amount = quantity * unitPrice;
       }
     } else if (intent === 'create_pen') {
-      // Look for capital amount (ignoring duration days)
       const capSegment = clauseText.match(/(?:راس\s*مال|رأس\s*مال|راسمال|تمويل|بمبلغ)[^ثم،,]*/);
       if (capSegment) {
         const capNums = extractNumbersFromArabic(capSegment[0]);
         if (capNums.length > 0) amount = capNums[0].value;
       } else if (numbers.length > 0) {
-        // Pick largest number that isn't durationDays
         const candidates = numbers.filter((n) => n.value !== durationDays && n.value !== breederSharePercent);
         if (candidates.length > 0) amount = candidates[candidates.length - 1].value;
       }
+    } else if (intent === 'edit_movement') {
+      const valueNums = valueSideText ? extractNumbersFromArabic(valueSideText) : numbers;
+      const targetNums = valueNums.length > 0 ? valueNums : numbers;
+      if (targetNums.length > 0) {
+        if (editField === 'quantity') {
+          quantity = targetNums[targetNums.length - 1].value;
+        } else {
+          amount = targetNums[targetNums.length - 1].value;
+        }
+      }
+    } else if (intent === 'edit_entity') {
+      const valueNums = valueSideText ? extractNumbersFromArabic(valueSideText) : numbers;
+      if (editField === 'duration' && valueNums.length > 0) {
+        durationDays = Math.max(1, Math.round(valueNums[valueNums.length - 1].value));
+      } else if (editField === 'breeder_share' && valueNums.length > 0) {
+        breederSharePercent = Math.min(100, Math.max(0, valueNums[valueNums.length - 1].value));
+      }
     } else if (intent === 'pen_purchase' || intent === 'pen_sale') {
-      // Try extracting sheep quantity adjacent to sheep noun
       const qtyContext = clauseText.match(/([\d٠-٩]+|[\u0600-\u06FF]+)\s+(?:نعجه|نعجة|نعاج|راس|رأس|خروف|خرفان|طلي|طليان|رخل|رخال|غنم|شياه|شاه)/);
       if (qtyContext) {
         const qNums = extractNumbersFromArabic(qtyContext[0]);
@@ -459,9 +862,24 @@ export function parseArabicCommand(
         quantity = 1;
       }
       amount = 0;
-    } else if (intent === 'pen_capital' || intent === 'pen_expense' || intent === 'debt_given' || intent === 'debt_received') {
+    } else if (
+      intent === 'pen_capital' ||
+      intent === 'pen_expense' ||
+      intent === 'debt_given' ||
+      intent === 'debt_received'
+    ) {
       if (numbers.length > 0) {
         amount = numbers[numbers.length - 1].value;
+      }
+    }
+
+    // Also include any token immediately following a name marker in knownNamesForFilter when an entity name was resolved
+    const markerCollectedNames: string[] = [];
+    for (let i = 0; i < clauseTokens.length; i++) {
+      const tok = clauseTokens[i];
+      const bareB = tok.length > 2 && tok.startsWith('ب') ? tok.slice(1) : tok;
+      if ((nameMarkers.has(tok) || nameMarkers.has(bareB)) && i + 1 < clauseTokens.length) {
+        markerCollectedNames.push(clauseTokens[i + 1]);
       }
     }
 
@@ -475,6 +893,8 @@ export function parseArabicCommand(
       ...(marketLedgerName ? [marketLedgerName] : []),
       ...(marketName ? [marketName] : []),
       ...(personName ? [personName] : []),
+      ...(newName ? [newName] : []),
+      ...markerCollectedNames,
     ];
 
     const unknownWords = detectUnknownWords(clauseText, learnedWords, knownNamesForFilter);
@@ -483,14 +903,19 @@ export function parseArabicCommand(
     parsedClauses.push({
       rawText: clauseText,
       intent,
-      penName: penName || globalPenName,
+      penName: penName || (!mentionsAccountNoun && !mentionsMarketNoun ? globalPenName : undefined),
       breederName,
       ownerName,
       durationDays,
       breederSharePercent,
-      marketLedgerName: marketLedgerName || globalMarketName,
+      marketLedgerName: marketLedgerName || (!mentionsPenNoun && !mentionsAccountNoun ? globalMarketName : undefined),
       marketName,
-      personName: personName || globalPersonName,
+      personName: personName || (!mentionsPenNoun && !mentionsMarketNoun ? globalPersonName : undefined),
+      targetEntityKind,
+      targetMovementType,
+      isLatestTarget: isLatestTarget || undefined,
+      editField,
+      newName,
       amount,
       quantity,
       unitPrice,

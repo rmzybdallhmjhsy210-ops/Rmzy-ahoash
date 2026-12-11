@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Edit3, Phone, Plus, Share2, ShoppingBag, Trash2, X } from 'lucide-react';
+import { Edit3, Phone, Plus, Share2, ShoppingBag, Trash2 } from 'lucide-react';
 import { MarketBatch, MarketLedger } from '../types/accounting';
 import {
   calculateMarketBatchMetrics,
@@ -11,6 +11,7 @@ import {
   formatArabicDate,
   formatMoney,
 } from '../utils/formatters';
+import { ConfirmDeleteModal, LuxuryModal } from './LuxuryModal';
 import { StatementShareModal } from './StatementShareModal';
 
 interface MarketViewProps {
@@ -42,7 +43,8 @@ export const MarketView: React.FC<MarketViewProps> = ({
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [editingBatch, setEditingBatch] = useState<MarketBatch | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteLedger, setConfirmDeleteLedger] = useState<MarketLedger | null>(null);
+  const [deletingBatch, setDeletingBatch] = useState<MarketBatch | null>(null);
 
   const activeMetrics = activeLedger ? calculateMarketLedgerMetrics(activeLedger) : null;
 
@@ -190,41 +192,14 @@ export const MarketView: React.FC<MarketViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(activeLedger.id)}
+                      onClick={() => setConfirmDeleteLedger(activeLedger)}
                       aria-label={`حذف ${activeLedger.name}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-pointer"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
-
-                {confirmDeleteId === activeLedger.id && (
-                  <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-[#B91C1C]">
-                      تأكيد حذف دفتر {activeLedger.name}؟
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E6E2DA] text-xs font-semibold cursor-pointer"
-                      >
-                        تراجع
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDeleteLedger(activeLedger.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="min-h-[34px] px-3 py-1 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
-                      >
-                        حذف الدفتر
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {/* Summary Metrics */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t border-[#F1EFE9]">
@@ -356,14 +331,9 @@ export const MarketView: React.FC<MarketViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  onUpdateLedger({
-                                    ...activeLedger,
-                                    batches: activeLedger.batches.filter((b) => b.id !== batch.id),
-                                  })
-                                }
+                                onClick={() => setDeletingBatch(batch)}
                                 aria-label={`حذف دفعة ${batch.quantity} نعجة`}
-                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-pointer"
+                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -446,6 +416,31 @@ export const MarketView: React.FC<MarketViewProps> = ({
           onClose={() => setShowShareModal(false)}
         />
       )}
+
+      {confirmDeleteLedger && (
+        <ConfirmDeleteModal
+          title={`حذف ${confirmDeleteLedger.name}`}
+          message={`هل أنت متأكد من حذف دفتر «${confirmDeleteLedger.name}» بكل دفعاته؟ لا يمكن التراجع عن هذا الإجراء.`}
+          confirmLabel="حذف الدفتر"
+          onConfirm={() => onDeleteLedger(confirmDeleteLedger.id)}
+          onClose={() => setConfirmDeleteLedger(null)}
+        />
+      )}
+
+      {deletingBatch && activeLedger && (
+        <ConfirmDeleteModal
+          title="حذف دفعة الشراء"
+          message={`هل تريد حذف دفعة ${deletingBatch.quantity} نعجة من «${activeLedger.name}»؟ سيتم إعادة حساب الإجمالي والمتوسط فوراً.`}
+          confirmLabel="حذف الدفعة"
+          onConfirm={() =>
+            onUpdateLedger({
+              ...activeLedger,
+              batches: activeLedger.batches.filter((b) => b.id !== deletingBatch.id),
+            })
+          }
+          onClose={() => setDeletingBatch(null)}
+        />
+      )}
     </div>
   );
 };
@@ -476,33 +471,19 @@ const MarketLedgerModal: React.FC<{
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={initialLedger ? 'تعديل دفتر السوق' : 'إنشاء دفتر سوق جديد'}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    <LuxuryModal
+      title={initialLedger ? 'تعديل دفتر السوق' : 'فتح دفتر سوق جديد'}
+      subtitle="إدارة حسابات مشتريات النعاج وحساب الإيجار والرسوم"
+      icon={<ShoppingBag className="w-5 h-5" />}
+      size="sm"
+      onClose={onClose}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E6E2DA] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E2DA]">
-          <h2 className="text-base font-bold text-[#141917]">
-            {initialLedger ? 'تعديل دفتر السوق' : 'فتح دفتر سوق جديد'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#F1EFE9] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
-              {error}
-            </div>
-          )}
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
+            {error}
+          </div>
+        )}
 
           <div>
             <label htmlFor="mkt-name" className="block text-xs font-semibold text-[#141917] mb-1.5">
@@ -575,8 +556,7 @@ const MarketLedgerModal: React.FC<{
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </LuxuryModal>
   );
 };
 
@@ -639,33 +619,19 @@ const MarketBatchModal: React.FC<{
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={initialBatch ? 'تعديل دفعة شراء' : 'إضافة دفعة شراء نعاج'}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    <LuxuryModal
+      title={initialBatch ? 'تعديل دفعة الشراء' : 'تسجيل شراء نعاج من السوق'}
+      subtitle="يُحسب المبلغ النهائي ومتوسط تكلفة الرأس شاملة الإيجار والرسوم تلقائياً"
+      icon={<ShoppingBag className="w-5 h-5" />}
+      size="md"
+      onClose={onClose}
     >
-      <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-[#E6E2DA] max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E2DA]">
-          <h2 className="text-base font-bold text-[#141917]">
-            {initialBatch ? 'تعديل دفعة الشراء' : 'تسجيل شراء نعاج من السوق'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#F1EFE9] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
-              {error}
-            </div>
-          )}
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
+            {error}
+          </div>
+        )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -838,7 +804,6 @@ const MarketBatchModal: React.FC<{
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </LuxuryModal>
   );
 };

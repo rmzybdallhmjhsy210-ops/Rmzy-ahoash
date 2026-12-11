@@ -239,7 +239,15 @@ export default function App() {
             onAddLearnedWord={(word, category) => {
               const norm = normalizeArabic(word);
               setState((prev) => {
-                if (prev.learnedWords.some((w) => w.normalized === norm)) return prev;
+                const exists = prev.learnedWords.some((w) => w.normalized === norm);
+                if (exists) {
+                  return {
+                    ...prev,
+                    learnedWords: prev.learnedWords.map((w) =>
+                      w.normalized === norm ? { ...w, word, category } : w
+                    ),
+                  };
+                }
                 return {
                   ...prev,
                   learnedWords: [
@@ -254,6 +262,15 @@ export default function App() {
                   ],
                 };
               });
+            }}
+            onUpdateLearnedWord={(id, word, category) => {
+              const norm = normalizeArabic(word);
+              setState((prev) => ({
+                ...prev,
+                learnedWords: prev.learnedWords.map((w) =>
+                  w.id === id ? { ...w, word, normalized: norm, category } : w
+                ),
+              }));
             }}
             onDeleteLearnedWord={(id) =>
               setState((prev) => ({

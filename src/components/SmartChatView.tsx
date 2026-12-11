@@ -1,15 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpLeft,
+  BookPlus,
   Mic,
   MicOff,
   Send,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { AppTab, ChatMessage, LearnedWord } from '../types/accounting';
+import { ACTION_ROLE_OPTIONS } from '../data/arabicDictionary';
+import { AppTab, ChatMessage, DictActionRole, LearnedWord } from '../types/accounting';
 import { GlobalDashboardSummary } from '../utils/calculations';
 import { formatMoney } from '../utils/formatters';
+import { LuxuryModal } from './LuxuryModal';
 
 interface SmartChatViewProps {
   messages: ChatMessage[];
@@ -27,6 +30,8 @@ interface SmartChatViewProps {
 }
 
 const EXAMPLE_PROMPTS = [
+  'أنشئ حوش جديد باسم النور',
+  'عدّل مبلغ آخر حركة إلى 50000',
   'افتح حوش التلال المربي خالد والمالك فهد برأس مال 50 ألف ثم شراء 20 نعجة ب 20000 و مصاريف علف 2500 وموت 1 نعجة',
   'بعت 5 نعاج من حوش رمزي ب 7000',
   'أعطيت أبو عبدالله المري سلفة 1500',
@@ -34,14 +39,19 @@ const EXAMPLE_PROMPTS = [
   'افتح دفتر سوق الأحد في سوق الطائف شراء 15 نعجة بسعر 950 والايجار 15 والرسوم 10 والمصاريف 250',
 ];
 
-const LEARN_CATEGORIES: { id: LearnedWord['category']; label: string }[] = [
-  { id: 'expense', label: 'مصروفات / علف / رسوم' },
-  { id: 'purchase', label: 'شراء نعاج / أغنام' },
-  { id: 'capital', label: 'رأس مال / تمويل' },
-  { id: 'sale', label: 'بيع / تحصيل / سداد' },
-  { id: 'advance', label: 'ديون / سلفة / عهدة' },
-  { id: 'mortality', label: 'موت / نفوق' },
-  { id: 'inquiry', label: 'استعلام / كشف حساب' },
+const QUICK_LEARN_ROLES: DictActionRole[] = [
+  'expense',
+  'purchase',
+  'capital',
+  'sale',
+  'advance',
+  'mortality',
+  'create_open',
+  'edit',
+  'delete',
+  'name_marker',
+  'ignore_filler',
+  'inquiry',
 ];
 
 interface SpeechRecognitionAlternativeLike {
@@ -79,6 +89,11 @@ export const SmartChatView: React.FC<SmartChatViewProps> = ({
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [learningModalPrompt, setLearningModalPrompt] = useState<{
+    promptId: string;
+    word: string;
+    originalInput: string;
+  } | null>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -193,7 +208,7 @@ export const SmartChatView: React.FC<SmartChatViewProps> = ({
               <span>المساعد المحاسبي الذكي</span>
             </h2>
             <p className="hidden sm:block text-xs text-[#5C635E] truncate">
-              محرك محلي 100% · يفهم العامية والجمل المركبة · يفتح الحسابات ويوزع الأرباح تلقائياً
+              محرك محلي 100% · إنشاء وتعديل وحذف وتوزيع أرباح بالأوامر العربية الطبيعية
             </p>
           </div>
           <button
@@ -242,30 +257,51 @@ export const SmartChatView: React.FC<SmartChatViewProps> = ({
                     </div>
                   )}
 
-                  {/* Inline Self-Learning Dictionary Classifier */}
+                  {/* Self-Learning Action-Role Classifier */}
                   {!isUser && msg.pendingLearning && !msg.pendingLearning.resolved && (
                     <div className="mt-3 pt-3 border-t border-[#E6E2DA] space-y-2.5">
-                      <div className="text-xs font-bold text-[#A16207]">
-                        صنّف الكلمة «{msg.pendingLearning.unknownWords[0]}» لحفظها في القاموس الدائم:
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#A16207]">
+                          حدد فعل أو دور الكلمة «{msg.pendingLearning.unknownWords[0]}» لحفظها في القاموس:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLearningModalPrompt({
+                              promptId: msg.pendingLearning!.id,
+                              word: msg.pendingLearning!.unknownWords[0],
+                              originalInput: msg.pendingLearning!.originalInput,
+                            })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FEF9E7] border border-[#B68D40]/40 text-[#92400E] text-xs font-semibold flex items-center gap-1 cursor-pointer hover:bg-[#FDE68A]/50"
+                        >
+                          <BookPlus className="w-3.5 h-3.5" />
+                          <span>عرض شرح الأدوار</span>
+                        </button>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        {LEARN_CATEGORIES.map((cat) => (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() =>
-                              onLearnWord(
-                                msg.pendingLearning!.id,
-                                msg.pendingLearning!.unknownWords[0],
-                                cat.id,
-                                msg.pendingLearning!.originalInput
-                              )
-                            }
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#0F523B]/25 bg-[#EBF7F1] hover:bg-[#0F523B] hover:text-white text-[#0F523B] text-xs font-semibold transition-colors cursor-pointer"
-                          >
-                            {cat.label}
-                          </button>
-                        ))}
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_LEARN_ROLES.map((roleId) => {
+                          const roleOpt = ACTION_ROLE_OPTIONS.find((r) => r.id === roleId);
+                          if (!roleOpt) return null;
+                          return (
+                            <button
+                              key={roleOpt.id}
+                              type="button"
+                              onClick={() =>
+                                onLearnWord(
+                                  msg.pendingLearning!.id,
+                                  msg.pendingLearning!.unknownWords[0],
+                                  roleOpt.id,
+                                  msg.pendingLearning!.originalInput
+                                )
+                              }
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#0F523B]/25 bg-[#EBF7F1] hover:bg-[#0F523B] hover:text-white text-[#0F523B] text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              {roleOpt.shortLabel}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -288,7 +324,7 @@ export const SmartChatView: React.FC<SmartChatViewProps> = ({
               onClick={() => setInput(ex)}
               className="min-h-[32px] px-2.5 py-1 rounded-xl border border-[#E6E2DA] bg-[#F8F7F4] hover:bg-[#F1EFE9] text-xs text-[#141917] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {ex.length > 38 ? `${ex.slice(0, 38)}...` : ex}
+              {ex.length > 36 ? `${ex.slice(0, 36)}...` : ex}
             </button>
           ))}
         </div>
@@ -322,7 +358,7 @@ export const SmartChatView: React.FC<SmartChatViewProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             aria-label="أدخل أمرك المحاسبي بالعربية"
-            placeholder="اكتب أمرك المحاسبي هنا..."
+            placeholder="اكتب أمرك بالعربية (إنشاء، شراء، بيع، تعديل، حذف...)"
             className="flex-1 min-w-0 w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E6E2DA] bg-[#F8F7F4] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F523B]/25 focus:border-[#0F523B] text-sm text-[#141917] placeholder:text-[#8A918C]"
           />
 
@@ -336,6 +372,38 @@ export const SmartChatView: React.FC<SmartChatViewProps> = ({
           </button>
         </form>
       </section>
+
+      {learningModalPrompt && (
+        <LuxuryModal
+          title={`تحديد فعل ودور الكلمة «${learningModalPrompt.word}»`}
+          subtitle="اختر الدور الذي تقوم به هذه الكلمة ليتم حفظه في قاموس التعلّم الذاتي وتنفيذ الأمر فوراً"
+          icon={<BookPlus className="w-5 h-5" />}
+          size="lg"
+          onClose={() => setLearningModalPrompt(null)}
+        >
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {ACTION_ROLE_OPTIONS.map((roleOpt) => (
+              <button
+                key={roleOpt.id}
+                type="button"
+                onClick={() => {
+                  onLearnWord(
+                    learningModalPrompt.promptId,
+                    learningModalPrompt.word,
+                    roleOpt.id,
+                    learningModalPrompt.originalInput
+                  );
+                  setLearningModalPrompt(null);
+                }}
+                className="text-right p-3.5 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] hover:bg-[#EBF7F1] hover:border-[#0F523B] transition-colors space-y-1 cursor-pointer"
+              >
+                <div className="text-sm font-bold text-[#0F523B]">{roleOpt.label}</div>
+                <div className="text-xs text-[#5C635E] leading-relaxed">{roleOpt.description}</div>
+              </button>
+            ))}
+          </div>
+        </LuxuryModal>
+      )}
     </div>
   );
 };

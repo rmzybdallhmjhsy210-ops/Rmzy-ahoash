@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Plus, Search, Warehouse } from 'lucide-react';
+import { ArrowLeft, Edit3, Plus, Search, Trash2, Warehouse } from 'lucide-react';
 import { AppSettings, Pen, PenMovement } from '../types/accounting';
 import { calculatePenMetrics, getTodayIsoDate } from '../utils/calculations';
 import { formatMoney } from '../utils/formatters';
+import { ConfirmDeleteModal } from './LuxuryModal';
 import { PenDetailView } from './PenDetailView';
 import { PenFormModal } from './PenModals';
 
@@ -28,6 +29,8 @@ export const PensView: React.FC<PensViewProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'active'>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingPen, setEditingPen] = useState<Pen | null>(null);
+  const [deletingPen, setDeletingPen] = useState<Pen | null>(null);
 
   const selectedPen = pens.find((p) => p.id === selectedPenId) || null;
 
@@ -213,60 +216,106 @@ export const PensView: React.FC<PensViewProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onSelectPen(pen.id)}
-                  className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#F8F7F4] hover:bg-[#0F523B] hover:text-white text-[#141917] border border-[#E6E2DA] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <span>فتح كشف الحوش والحركات</span>
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectPen(pen.id)}
+                    className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-[#F8F7F4] hover:bg-[#0F523B] hover:text-white text-[#141917] border border-[#E6E2DA] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>فتح كشف الحوش والحركات</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPen(pen)}
+                    aria-label={`تعديل ${pen.name}`}
+                    className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-[#E6E2DA] bg-white hover:bg-[#F1EFE9] text-[#5C635E] cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeletingPen(pen)}
+                    aria-label={`حذف ${pen.name}`}
+                    className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
-      {showCreateModal && (
+      {(showCreateModal || editingPen) && (
         <PenFormModal
-          defaultCycleDays={settings.defaultCycleDays}
-          defaultBreederSharePercent={settings.defaultBreederSharePercent}
+          initialPen={editingPen || undefined}
+          defaultCycleDays={editingPen?.durationDays ?? settings.defaultCycleDays}
+          defaultBreederSharePercent={editingPen?.breederSharePercent ?? settings.defaultBreederSharePercent}
           currency={settings.currency}
-          onClose={() => setShowCreateModal(false)}
-          onSave={(data) => {
-            const initialMovements: PenMovement[] = [];
-            const today = getTodayIsoDate();
-            for (const p of data.partners) {
-              const cap = data.initialCapitals[p.id] || 0;
-              if (cap > 0) {
-                initialMovements.push({
-                  id: `mv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  type: 'capital',
-                  date: data.startDate || today,
-                  amount: cap,
-                  quantity: 0,
-                  note: `رأس مال افتتاحي — ${p.name}`,
-                  partnerId: p.id,
-                  createdAt: Date.now(),
-                });
-              }
-            }
-            const newPen: Pen = {
-              id: `pen-${Date.now()}`,
-              name: data.name,
-              breederName: data.breederName,
-              breederSharePercent: data.breederSharePercent,
-              partners: data.partners,
-              durationDays: data.durationDays,
-              startDate: data.startDate,
-              notes: data.notes,
-              movements: initialMovements,
-              createdAt: Date.now(),
-            };
-            onAddPen(newPen);
+          onClose={() => {
             setShowCreateModal(false);
-            onSelectPen(newPen.id);
+            setEditingPen(null);
           }}
+          onSave={(data) => {
+            if (editingPen) {
+              onUpdatePen({
+                ...editingPen,
+                name: data.name,
+                breederName: data.breederName,
+                breederSharePercent: data.breederSharePercent,
+                durationDays: data.durationDays,
+                startDate: data.startDate,
+                notes: data.notes,
+                partners: data.partners,
+              });
+              setEditingPen(null);
+            } else {
+              const initialMovements: PenMovement[] = [];
+              const today = getTodayIsoDate();
+              for (const p of data.partners) {
+                const cap = data.initialCapitals[p.id] || 0;
+                if (cap > 0) {
+                  initialMovements.push({
+                    id: `mv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    type: 'capital',
+                    date: data.startDate || today,
+                    amount: cap,
+                    quantity: 0,
+                    note: `رأس مال افتتاحي — ${p.name}`,
+                    partnerId: p.id,
+                    createdAt: Date.now(),
+                  });
+                }
+              }
+              const newPen: Pen = {
+                id: `pen-${Date.now()}`,
+                name: data.name,
+                breederName: data.breederName,
+                breederSharePercent: data.breederSharePercent,
+                partners: data.partners,
+                durationDays: data.durationDays,
+                startDate: data.startDate,
+                notes: data.notes,
+                movements: initialMovements,
+                createdAt: Date.now(),
+              };
+              onAddPen(newPen);
+              setShowCreateModal(false);
+              onSelectPen(newPen.id);
+            }
+          }}
+        />
+      )}
+
+      {deletingPen && (
+        <ConfirmDeleteModal
+          title={`حذف ${deletingPen.name}`}
+          message={`هل أنت متأكد من حذف «${deletingPen.name}» نهائياً مع كافة حركاته وتوزيع أرباحه؟ لا يمكن التراجع عن هذا الإجراء.`}
+          confirmLabel="حذف الحوش نهائياً"
+          onConfirm={() => onDeletePen(deletingPen.id)}
+          onClose={() => setDeletingPen(null)}
         />
       )}
     </div>

@@ -6,8 +6,13 @@ import {
   LearnedWord,
   MarketLedger,
   Pen,
+  PenMovementType,
 } from '../types/accounting';
-import { parseArabicCommand, ParsedClause } from './arabicNlpParser';
+import {
+  parseArabicCommand,
+  ParsedClause,
+  stripEntityPrefix,
+} from './arabicNlpParser';
 import {
   calculateDebtAccountMetrics,
   calculateMarketLedgerMetrics,
@@ -27,38 +32,90 @@ export interface ChatExecutionOutput {
   unknownWords: string[];
 }
 
-function findPenByName(pens: Pen[], name?: string): Pen | undefined {
+const MOVEMENT_TYPE_LABELS: Record<PenMovementType, string> = {
+  capital: 'رأس مال / تمويل',
+  purchase: 'شراء نعاج',
+  expense: 'مصروفات',
+  sale: 'بيع نعاج',
+  mortality: 'موت / نفوق',
+};
+
+function findPenByName(pens: Pen[], name?: string, allowFuzzy: boolean = true): Pen | undefined {
   if (!name) return undefined;
   const target = normalizeArabic(name);
-  return pens.find(
-    (p) =>
-      normalizeArabic(p.name) === target ||
-      normalizeArabic(p.name).includes(target) ||
-      target.includes(normalizeArabic(p.name))
-  );
+  const strippedTarget = stripEntityPrefix(name);
+
+  // 1. Exact or stripped exact match
+  const exact = pens.find((p) => {
+    const np = normalizeArabic(p.name);
+    const sp = stripEntityPrefix(p.name);
+    return np === target || (sp && strippedTarget && sp === strippedTarget);
+  });
+  if (exact || !allowFuzzy) return exact;
+
+  // 2. Token-level containment
+  const targetTokens = strippedTarget.split(/\s+/).filter(Boolean);
+  if (targetTokens.length === 0) return undefined;
+  return pens.find((p) => {
+    const pTokens = stripEntityPrefix(p.name).split(/\s+/).filter(Boolean);
+    return targetTokens.every((t) => pTokens.includes(t));
+  });
 }
 
-function findMarketByName(ledgers: MarketLedger[], name?: string): MarketLedger | undefined {
+function findMarketByName(
+  ledgers: MarketLedger[],
+  name?: string,
+  allowFuzzy: boolean = true
+): MarketLedger | undefined {
   if (!name) return undefined;
   const target = normalizeArabic(name);
-  return ledgers.find(
-    (l) =>
-      normalizeArabic(l.name) === target ||
-      normalizeArabic(l.marketName) === target ||
-      normalizeArabic(l.name).includes(target) ||
-      normalizeArabic(l.marketName).includes(target)
-  );
+  const strippedTarget = stripEntityPrefix(name);
+
+  const exact = ledgers.find((l) => {
+    const nl = normalizeArabic(l.name);
+    const nm = normalizeArabic(l.marketName);
+    const sl = stripEntityPrefix(l.name);
+    return nl === target || nm === target || (sl && strippedTarget && sl === strippedTarget);
+  });
+  if (exact || !allowFuzzy) return exact;
+
+  const targetTokens = strippedTarget.split(/\s+/).filter(Boolean);
+  if (targetTokens.length === 0) return undefined;
+  return ledgers.find((l) => {
+    const lTokens = `${stripEntityPrefix(l.name)} ${normalizeArabic(l.marketName)}`
+      .split(/\s+/)
+      .filter(Boolean);
+    return targetTokens.every((t) => lTokens.includes(t));
+  });
 }
 
-function findDebtByName(accounts: DebtAccount[], name?: string): DebtAccount | undefined {
+function findDebtByName(
+  accounts: DebtAccount[],
+  name?: string,
+  allowFuzzy: boolean = true
+): DebtAccount | undefined {
   if (!name) return undefined;
   const target = normalizeArabic(name);
-  return accounts.find(
-    (a) =>
-      normalizeArabic(a.personName) === target ||
-      normalizeArabic(a.personName).includes(target) ||
-      target.includes(normalizeArabic(a.personName))
-  );
+  const strippedTarget = stripEntityPrefix(name);
+
+  const exact = accounts.find((a) => {
+    const na = normalizeArabic(a.personName);
+    return na === target || na === strippedTarget;
+  });
+  if (exact || !allowFuzzy) return exact;
+
+  const targetTokens = strippedTarget.split(/\s+/).filter(Boolean);
+  if (targetTokens.length === 0) return undefined;
+  return accounts.find((a) => {
+    const aTokens = normalizeArabic(a.personName).split(/\s+/).filter(Boolean);
+    return targetTokens.every((t) => aTokens.includes(t));
+  });
+}
+
+function formatPenDisplayName(rawName: string): string {
+  const cleaned = rawName.trim();
+  if (!cleaned) return 'حوش جديد';
+  return normalizeArabic(cleaned).startsWith('حوش') ? cleaned : `حوش ${cleaned}`;
 }
 
 export function executeChatCommand(
@@ -72,10 +129,19 @@ export function executeChatCommand(
     personNames: state.debtAccounts.map((d) => d.personName),
   });
 
-  // Clone mutable arrays shallowly
-  const nextPens = state.pens.map((p) => ({ ...p, partners: [...p.partners], movements: [...p.movements] }));
-  const nextMarkets = state.marketLedgers.map((m) => ({ ...m, batches: [...m.batches] }));
-  const nextDebts = state.debtAccounts.map((d) => ({ ...d, transactions: [...d.transactions] }));
+  const nextPens = state.pens.map((p) => ({
+    ...p,
+    partners: [...p.partners],
+    movements: [...p.movements],
+  }));
+  const nextMarkets = state.marketLedgers.map((m) => ({
+    ...m,
+    batches: [...m.batches],
+  }));
+  const nextDebts = state.debtAccounts.map((d) => ({
+    ...d,
+    transactions: [...d.transactions],
+  }));
 
   const currency = state.settings.currency || 'ريال';
   const replyLines: string[] = [];
@@ -84,7 +150,6 @@ export function executeChatCommand(
   const touchedMarketIds = new Set<string>();
   const touchedDebtIds = new Set<string>();
 
-  // If unknown words were found AND no clear action intent was resolved on those clauses, ask to learn first!
   const hasUnresolvedUnknownClause = parsed.clauses.some(
     (c) => c.intent === 'unknown' && c.unknownWords.length > 0
   );
@@ -93,7 +158,7 @@ export function executeChatCommand(
     const wordsList = parsed.unknownWords.map((w) => `«${w}»`).join('، ');
     return {
       nextState: state,
-      replyText: `لاحظت مصطلحاً جديداً غير مسجّل في القاموس المحلي: ${wordsList}.\nاختر تصنيفه مرة واحدة أدناه وسأحفظه في قاموس التعلّم الذاتي وأنفذ العملية فوراً دون الحاجة لأي ذكاء خارجي.`,
+      replyText: `لاحظت مصطلحاً جديداً غير مسجّل في القاموس المحلي: ${wordsList}.\nاختر الدور أو الفعل المناسب له أدناه ليتم حفظه في قاموس التعلّم الذاتي وتنفيذ الأمر فوراً.`,
       badges: [],
       unknownWords: parsed.unknownWords,
     };
@@ -116,7 +181,6 @@ export function executeChatCommand(
     );
   }
 
-  // Add post-execution summary for any touched pen
   for (const penId of touchedPenIds) {
     const pen = nextPens.find((p) => p.id === penId);
     if (pen) {
@@ -129,7 +193,7 @@ export function executeChatCommand(
 
   if (replyLines.length === 0) {
     replyLines.push(
-      'لم أتمكن من تحديد العملية بدقة. جرّب مثلاً:\n• "افتح حوش التلال المربي خالد والمالك فهد برأس مال 50 ألف ثم شراء 20 نعجة ب 20000"\n• "أعطيت أبو عبدالله سلفة 2000"\n• "كم باقي في حوش رمزي"'
+      'لم أتمكن من تحديد العملية بدقة. جرّب مثلاً:\n• "أنشئ حوش جديد باسم رمزي" أو "افتح حساب باسم عبدالله"\n• "عدّل مبلغ آخر حركة إلى 50000"\n• "احذف عملية شراء النعاج من حساب فتيني"\n• "أعطيت أبو عبدالله سلفة 2000"'
     );
   }
 
@@ -160,9 +224,318 @@ function applySingleClause(
   touchedMarketIds: Set<string>,
   touchedDebtIds: Set<string>
 ): void {
+  // 0A. Delete Entity (Pen, Market Ledger, or Debt Account)
+  if (clause.intent === 'delete_entity') {
+    const lookupName = clause.penName || clause.marketLedgerName || clause.personName;
+    if (!lookupName) {
+      replyLines.push('⚠️ يرجى تحديد اسم الحوش أو الدفتر أو الحساب المراد حذفه.');
+      return;
+    }
+
+    if (clause.targetEntityKind === 'pen' || (!clause.targetEntityKind && findPenByName(nextPens, lookupName))) {
+      const pen = findPenByName(nextPens, lookupName);
+      if (pen) {
+        const idx = nextPens.findIndex((p) => p.id === pen.id);
+        if (idx !== -1) nextPens.splice(idx, 1);
+        touchedPenIds.delete(pen.id);
+        replyLines.push(`🗑️ تم حذف ${pen.name} بالكامل وتحديث جميع الأرصدة الإجمالية.`);
+        return;
+      }
+    }
+
+    if (clause.targetEntityKind === 'market' || (!clause.targetEntityKind && findMarketByName(nextMarkets, lookupName))) {
+      const ledger = findMarketByName(nextMarkets, lookupName);
+      if (ledger) {
+        const idx = nextMarkets.findIndex((m) => m.id === ledger.id);
+        if (idx !== -1) nextMarkets.splice(idx, 1);
+        replyLines.push(`🗑️ تم حذف دفتر السوق "${ledger.name}" بالكامل.`);
+        return;
+      }
+    }
+
+    if (clause.targetEntityKind === 'debt' || findDebtByName(nextDebts, lookupName)) {
+      const debt = findDebtByName(nextDebts, lookupName);
+      if (debt) {
+        const idx = nextDebts.findIndex((d) => d.id === debt.id);
+        if (idx !== -1) nextDebts.splice(idx, 1);
+        replyLines.push(`🗑️ تم حذف حساب "${debt.personName}" بالكامل وتحديث صافي الديون.`);
+        return;
+      }
+    }
+
+    replyLines.push(`⚠️ لم أجد حساباً أو حوشاً مطابقاً لاسم «${lookupName}».`);
+    return;
+  }
+
+  // 0B. Delete Movement ("احذف عملية شراء النعاج من حساب فتيني" أو "احذف آخر حركة في حوش رمزي")
+  if (clause.intent === 'delete_movement') {
+    const lookupName = clause.penName || clause.marketLedgerName || clause.personName;
+    const pen = lookupName
+      ? findPenByName(nextPens, lookupName)
+      : nextPens.length === 1
+      ? nextPens[0]
+      : undefined;
+
+    if (pen) {
+      let candidates = pen.movements;
+      if (clause.targetMovementType) {
+        candidates = candidates.filter((m) => m.type === clause.targetMovementType);
+      }
+      if (candidates.length === 0) {
+        replyLines.push(`⚠️ لا توجد حركة مطابقة لحذفها في ${pen.name}.`);
+        return;
+      }
+      // Sort by createdAt descending to pick the latest matching movement
+      const targetMv = [...candidates].sort((a, b) => b.createdAt - a.createdAt)[0];
+      pen.movements = pen.movements.filter((m) => m.id !== targetMv.id);
+      touchedPenIds.add(pen.id);
+      replyLines.push(
+        `🗑️ تم حذف حركة «${MOVEMENT_TYPE_LABELS[targetMv.type]}»${targetMv.amount > 0 ? ` (${formatMoney(targetMv.amount, currency)})` : ''} من ${pen.name} وإعادة الحساب فوراً.`
+      );
+      badges.push({ label: `فتح ${pen.name}`, targetTab: 'pens', targetId: pen.id });
+      return;
+    }
+
+    const market = lookupName ? findMarketByName(nextMarkets, lookupName) : undefined;
+    if (market) {
+      if (market.batches.length === 0) {
+        replyLines.push(`⚠️ لا توجد دفعات شراء لحذفها في ${market.name}.`);
+        return;
+      }
+      const targetBatch = [...market.batches].sort((a, b) => b.createdAt - a.createdAt)[0];
+      market.batches = market.batches.filter((b) => b.id !== targetBatch.id);
+      const lm = calculateMarketLedgerMetrics(market);
+      replyLines.push(
+        `🗑️ تم حذف دفعة ${targetBatch.quantity} نعجة من ${market.name}. الإجمالي الآن: ${formatMoney(lm.finalTotal, currency)}.`
+      );
+      badges.push({ label: `فتح ${market.name}`, targetTab: 'market', targetId: market.id });
+      return;
+    }
+
+    const debt = lookupName ? findDebtByName(nextDebts, lookupName) : undefined;
+    if (debt) {
+      if (debt.transactions.length === 0) {
+        replyLines.push(`⚠️ لا توجد معاملات لحذفها في حساب ${debt.personName}.`);
+        return;
+      }
+      const targetTx = [...debt.transactions].sort((a, b) => b.createdAt - a.createdAt)[0];
+      debt.transactions = debt.transactions.filter((t) => t.id !== targetTx.id);
+      const dm = calculateDebtAccountMetrics(debt);
+      replyLines.push(
+        `🗑️ تم حذف معاملة (${formatMoney(targetTx.amount, currency)}) من حساب ${debt.personName}. الصافي الآن: ${dm.statusLabel} (${formatMoney(dm.absBalance, currency)}).`
+      );
+      badges.push({ label: `حساب ${debt.personName}`, targetTab: 'debts', targetId: debt.id });
+      return;
+    }
+
+    // If no entity name given, delete globally latest movement across pens
+    if (!lookupName) {
+      let bestPen: Pen | undefined;
+      let bestMvCreated = -1;
+      let bestMvId = '';
+      for (const p of nextPens) {
+        for (const mv of p.movements) {
+          if (clause.targetMovementType && mv.type !== clause.targetMovementType) continue;
+          if (mv.createdAt > bestMvCreated) {
+            bestMvCreated = mv.createdAt;
+            bestPen = p;
+            bestMvId = mv.id;
+          }
+        }
+      }
+      if (bestPen && bestMvId) {
+        const removed = bestPen.movements.find((m) => m.id === bestMvId)!;
+        bestPen.movements = bestPen.movements.filter((m) => m.id !== bestMvId);
+        touchedPenIds.add(bestPen.id);
+        replyLines.push(
+          `🗑️ تم حذف آخر حركة (${MOVEMENT_TYPE_LABELS[removed.type]}) من ${bestPen.name}.`
+        );
+        badges.push({ label: `فتح ${bestPen.name}`, targetTab: 'pens', targetId: bestPen.id });
+        return;
+      }
+    }
+
+    replyLines.push(`⚠️ لم أجد الحساب أو الحركة المطلوب حذفها في: "${clause.rawText}"`);
+    return;
+  }
+
+  // 0C. Edit Entity (Pen/Market/Debt name, duration, breeder share, breeder name)
+  if (clause.intent === 'edit_entity') {
+    const lookupName = clause.penName || clause.marketLedgerName || clause.personName;
+    const pen = lookupName ? findPenByName(nextPens, lookupName) : nextPens[0];
+
+    if (pen && (!clause.targetEntityKind || clause.targetEntityKind === 'pen')) {
+      if (clause.editField === 'name' && clause.newName) {
+        const oldName = pen.name;
+        pen.name = formatPenDisplayName(clause.newName);
+        touchedPenIds.add(pen.id);
+        replyLines.push(`✏️ تم تعديل اسم ${oldName} إلى ${pen.name}.`);
+      } else if (clause.editField === 'duration' && clause.durationDays) {
+        pen.durationDays = clause.durationDays;
+        touchedPenIds.add(pen.id);
+        replyLines.push(`✏️ تم تعديل مدة دورة ${pen.name} إلى ${pen.durationDays} يوم.`);
+      } else if (clause.editField === 'breeder_share' && clause.breederSharePercent !== undefined) {
+        pen.breederSharePercent = clause.breederSharePercent;
+        touchedPenIds.add(pen.id);
+        replyLines.push(`✏️ تم تعديل نسبة المربي في ${pen.name} إلى ${pen.breederSharePercent}%.`);
+      } else if (clause.editField === 'breeder_name' && clause.newName) {
+        pen.breederName = clause.newName;
+        touchedPenIds.add(pen.id);
+        replyLines.push(`✏️ تم تعديل اسم المربي في ${pen.name} إلى ${pen.breederName}.`);
+      } else {
+        replyLines.push(`⚠️ لم أتمكن من تحديد القيمة الجديدة لتعديل ${pen.name}.`);
+        return;
+      }
+      badges.push({ label: `فتح ${pen.name}`, targetTab: 'pens', targetId: pen.id });
+      return;
+    }
+
+    const debt = lookupName ? findDebtByName(nextDebts, lookupName) : undefined;
+    if (debt && clause.editField === 'name' && clause.newName) {
+      const oldName = debt.personName;
+      debt.personName = clause.newName;
+      replyLines.push(`✏️ تم تعديل اسم الحساب من «${oldName}» إلى «${debt.personName}».`);
+      badges.push({ label: `حساب ${debt.personName}`, targetTab: 'debts', targetId: debt.id });
+      return;
+    }
+
+    const market = lookupName ? findMarketByName(nextMarkets, lookupName) : undefined;
+    if (market && clause.editField === 'name' && clause.newName) {
+      const oldName = market.name;
+      market.name = clause.newName;
+      replyLines.push(`✏️ تم تعديل اسم الدفتر من «${oldName}» إلى «${market.name}».`);
+      badges.push({ label: `فتح ${market.name}`, targetTab: 'market', targetId: market.id });
+      return;
+    }
+
+    replyLines.push(`⚠️ لم أجد الحساب المطلوب تعديله: "${clause.rawText}"`);
+    return;
+  }
+
+  // 0D. Edit Movement ("عدّل مبلغ آخر حركة إلى 50000" / "عدّل مبلغ آخر حركة في حوش رمزي إلى 50000")
+  if (clause.intent === 'edit_movement') {
+    const newVal = clause.editField === 'quantity' ? clause.quantity : clause.amount;
+    if (newVal === undefined || newVal < 0) {
+      replyLines.push(`⚠️ يرجى تحديد المبلغ أو العدد الجديد للتعديل: "${clause.rawText}"`);
+      return;
+    }
+
+    const lookupName = clause.penName || clause.marketLedgerName || clause.personName;
+    if (lookupName) {
+      const pen = findPenByName(nextPens, lookupName);
+      if (pen) {
+        let candidates = pen.movements;
+        if (clause.targetMovementType) {
+          candidates = candidates.filter((m) => m.type === clause.targetMovementType);
+        }
+        if (candidates.length === 0) {
+          replyLines.push(`⚠️ لا توجد حركات لتعديلها في ${pen.name}.`);
+          return;
+        }
+        const targetMv = [...candidates].sort((a, b) => b.createdAt - a.createdAt)[0];
+        if (clause.editField === 'quantity') {
+          targetMv.quantity = Math.max(1, Math.round(newVal));
+          if (targetMv.amount > 0) targetMv.unitPrice = targetMv.amount / targetMv.quantity;
+        } else {
+          targetMv.amount = newVal;
+          if (targetMv.quantity > 0) targetMv.unitPrice = newVal / targetMv.quantity;
+        }
+        touchedPenIds.add(pen.id);
+        replyLines.push(
+          `✏️ تم تعديل ${MOVEMENT_TYPE_LABELS[targetMv.type]} في ${pen.name} إلى ${
+            clause.editField === 'quantity'
+              ? `${targetMv.quantity} رأس`
+              : formatMoney(targetMv.amount, currency)
+          } وإعادة حساب الأرصدة فوراً.`
+        );
+        badges.push({ label: `فتح ${pen.name}`, targetTab: 'pens', targetId: pen.id });
+        return;
+      }
+
+      const debt = findDebtByName(nextDebts, lookupName);
+      if (debt && debt.transactions.length > 0) {
+        const targetTx = [...debt.transactions].sort((a, b) => b.createdAt - a.createdAt)[0];
+        targetTx.amount = newVal;
+        const dm = calculateDebtAccountMetrics(debt);
+        replyLines.push(
+          `✏️ تم تعديل آخر معاملة في حساب ${debt.personName} إلى ${formatMoney(newVal, currency)}. الصافي الآن: ${dm.statusLabel} (${formatMoney(dm.absBalance, currency)}).`
+        );
+        badges.push({ label: `حساب ${debt.personName}`, targetTab: 'debts', targetId: debt.id });
+        return;
+      }
+    }
+
+    // No explicit entity: locate globally latest movement across Pens & Debts by createdAt
+    let latestKind: 'pen' | 'debt' | null = null;
+    let latestCreatedAt = -1;
+    let latestPen: Pen | undefined;
+    let latestMvId = '';
+    let latestDebt: DebtAccount | undefined;
+    let latestTxId = '';
+
+    for (const p of nextPens) {
+      for (const mv of p.movements) {
+        if (clause.targetMovementType && mv.type !== clause.targetMovementType) continue;
+        if (mv.createdAt > latestCreatedAt) {
+          latestCreatedAt = mv.createdAt;
+          latestKind = 'pen';
+          latestPen = p;
+          latestMvId = mv.id;
+        }
+      }
+    }
+    if (!clause.targetMovementType) {
+      for (const d of nextDebts) {
+        for (const tx of d.transactions) {
+          if (tx.createdAt > latestCreatedAt) {
+            latestCreatedAt = tx.createdAt;
+            latestKind = 'debt';
+            latestDebt = d;
+            latestTxId = tx.id;
+          }
+        }
+      }
+    }
+
+    if (latestKind === 'pen' && latestPen) {
+      const targetMv = latestPen.movements.find((m) => m.id === latestMvId)!;
+      if (clause.editField === 'quantity') {
+        targetMv.quantity = Math.max(1, Math.round(newVal));
+        if (targetMv.amount > 0) targetMv.unitPrice = targetMv.amount / targetMv.quantity;
+      } else {
+        targetMv.amount = newVal;
+        if (targetMv.quantity > 0) targetMv.unitPrice = newVal / targetMv.quantity;
+      }
+      touchedPenIds.add(latestPen.id);
+      replyLines.push(
+        `✏️ تم تعديل مبلغ آخر حركة (${MOVEMENT_TYPE_LABELS[targetMv.type]}) في ${latestPen.name} إلى ${
+          clause.editField === 'quantity'
+            ? `${targetMv.quantity} رأس`
+            : formatMoney(targetMv.amount, currency)
+        }.`
+      );
+      badges.push({ label: `فتح ${latestPen.name}`, targetTab: 'pens', targetId: latestPen.id });
+      return;
+    }
+
+    if (latestKind === 'debt' && latestDebt) {
+      const targetTx = latestDebt.transactions.find((t) => t.id === latestTxId)!;
+      targetTx.amount = newVal;
+      const dm = calculateDebtAccountMetrics(latestDebt);
+      replyLines.push(
+        `✏️ تم تعديل مبلغ آخر معاملة في حساب ${latestDebt.personName} إلى ${formatMoney(newVal, currency)}. الصافي الآن: ${dm.statusLabel} (${formatMoney(dm.absBalance, currency)}).`
+      );
+      badges.push({ label: `حساب ${latestDebt.personName}`, targetTab: 'debts', targetId: latestDebt.id });
+      return;
+    }
+
+    replyLines.push('⚠️ لم أجد حركة سابقة لتعديلها.');
+    return;
+  }
+
   // 1. Inquiry
   if (clause.intent === 'inquiry') {
-    const pen = findPenByName(nextPens, clause.penName) || (nextPens.length === 1 ? nextPens[0] : undefined);
+    const pen = findPenByName(nextPens, clause.penName) || (!clause.personName && !clause.marketLedgerName && nextPens.length === 1 ? nextPens[0] : undefined);
     const debt = findDebtByName(nextDebts, clause.personName);
     const market = findMarketByName(nextMarkets, clause.marketLedgerName || clause.marketName);
 
@@ -193,7 +566,6 @@ function applySingleClause(
       return;
     }
 
-    // Global summary inquiry
     const totalDebtOwedToMe = nextDebts.reduce((acc, d) => {
       const m = calculateDebtAccountMetrics(d);
       return acc + (m.netBalance > 0 ? m.netBalance : 0);
@@ -211,8 +583,8 @@ function applySingleClause(
   // 2. Create Pen
   if (clause.intent === 'create_pen') {
     const rawPenName = clause.penName || `حوش ${nextPens.length + 1}`;
-    const formattedPenName = rawPenName.startsWith('حوش') ? rawPenName : `حوش ${rawPenName}`;
-    let pen = findPenByName(nextPens, formattedPenName);
+    const formattedPenName = formatPenDisplayName(rawPenName);
+    let pen = findPenByName(nextPens, formattedPenName, false);
 
     if (!pen) {
       const partnerId = createId('partner');
@@ -259,7 +631,7 @@ function applySingleClause(
       nextPens.unshift(pen);
       touchedPenIds.add(pen.id);
       replyLines.push(
-        `✅ تم إنشاء ${pen.name} (المربي: ${breederName}، المالك/الممول: ${ownerName}، المدة: ${durationDays} يوم)${clause.amount ? ` برأس مال ${formatMoney(clause.amount, currency)}` : ''}.`
+        `✅ تم إنشاء ${pen.name} بنجاح (المربي: ${breederName}، المالك/الممول: ${ownerName}، المدة: ${durationDays} يوم)${clause.amount ? ` برأس مال ${formatMoney(clause.amount, currency)}` : ''}.`
       );
       badges.push({ label: `فتح ${pen.name}`, targetTab: 'pens', targetId: pen.id });
     } else {
@@ -284,7 +656,52 @@ function applySingleClause(
     return;
   }
 
-  // 3. Pen Movements (capital, purchase, expense, sale, mortality)
+  // 2B. Create Market Ledger (without batches)
+  if (clause.intent === 'create_market') {
+    const ledgerName = clause.marketLedgerName || clause.marketName || `دفتر سوق ${nextMarkets.length + 1}`;
+    let ledger = findMarketByName(nextMarkets, ledgerName, false);
+    if (!ledger) {
+      ledger = {
+        id: createId('mkt'),
+        name: ledgerName,
+        marketName: clause.marketName || ledgerName,
+        batches: [],
+        createdAt: Date.now(),
+      };
+      nextMarkets.unshift(ledger);
+      replyLines.push(`✅ تم فتح دفتر سوق جديد باسم "${ledger.name}".`);
+    } else {
+      replyLines.push(`ℹ️ دفتر السوق "${ledger.name}" موجود مسبقاً.`);
+    }
+    badges.push({ label: `فتح ${ledger.name}`, targetTab: 'market', targetId: ledger.id });
+    return;
+  }
+
+  // 2C. Create Debt Account ("افتح حساب باسم عبدالله")
+  if (clause.intent === 'create_debt') {
+    const pName = clause.personName;
+    if (!pName) {
+      replyLines.push('⚠️ يرجى تحديد اسم الشخص لفتح الحساب.');
+      return;
+    }
+    let account = findDebtByName(nextDebts, pName, false);
+    if (!account) {
+      account = {
+        id: createId('debt'),
+        personName: pName,
+        transactions: [],
+        createdAt: Date.now(),
+      };
+      nextDebts.unshift(account);
+      replyLines.push(`✅ تم فتح حساب شخصي جديد باسم "${account.personName}".`);
+    } else {
+      replyLines.push(`ℹ️ حساب "${account.personName}" مفتوح مسبقاً.`);
+    }
+    badges.push({ label: `حساب ${account.personName}`, targetTab: 'debts', targetId: account.id });
+    return;
+  }
+
+  // 3. Pen Movements
   if (
     clause.intent === 'pen_capital' ||
     clause.intent === 'pen_purchase' ||
@@ -294,8 +711,7 @@ function applySingleClause(
   ) {
     let pen = findPenByName(nextPens, clause.penName);
     if (!pen && clause.penName) {
-      // Auto-create pen in background if named explicitly
-      const formattedPenName = clause.penName.startsWith('حوش') ? clause.penName : `حوش ${clause.penName}`;
+      const formattedPenName = formatPenDisplayName(clause.penName);
       const partnerId = createId('partner');
       pen = {
         id: createId('pen'),
@@ -408,7 +824,9 @@ function applySingleClause(
 
   // 4. Market Ledger
   if (clause.intent === 'market_ledger') {
-    const ledgerName = clause.marketLedgerName || (clause.marketName ? `مشتريات ${clause.marketName}` : `دفتر سوق ${nextMarkets.length + 1}`);
+    const ledgerName =
+      clause.marketLedgerName ||
+      (clause.marketName ? `مشتريات ${clause.marketName}` : `دفتر سوق ${nextMarkets.length + 1}`);
     let ledger = findMarketByName(nextMarkets, ledgerName) || findMarketByName(nextMarkets, clause.marketName);
 
     if (!ledger) {
@@ -504,7 +922,7 @@ export function learnWordAndRetry(
   const norm = normalizeArabic(word);
   const existing = state.learnedWords.some((lw) => lw.normalized === norm);
   const nextLearnedWords: LearnedWord[] = existing
-    ? state.learnedWords
+    ? state.learnedWords.map((lw) => (lw.normalized === norm ? { ...lw, category } : lw))
     : [
         {
           id: createId('lw'),

@@ -75,14 +75,22 @@ export interface DebtAccount {
   createdAt: number;
 }
 
-export type DictIntentCategory =
+export type DictActionRole =
+  | 'create_open'
   | 'capital'
   | 'advance'
-  | 'expense'
   | 'purchase'
+  | 'expense'
   | 'sale'
   | 'mortality'
+  | 'edit'
+  | 'delete'
   | 'inquiry'
+  | 'name_marker'
+  | 'ignore_filler';
+
+export type DictIntentCategory =
+  | DictActionRole
   | 'pen_role'
   | 'market_role'
   | 'sheep_term'
@@ -99,7 +107,7 @@ export interface LearnedWord {
   id: string;
   word: string;
   normalized: string;
-  category: Exclude<DictIntentCategory, 'pen_role' | 'market_role' | 'sheep_term' | 'connector'>;
+  category: DictActionRole;
   createdAt: number;
 }
 

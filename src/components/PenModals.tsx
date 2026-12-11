@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Layers, Plus, Trash2, Warehouse } from 'lucide-react';
 import { Pen, PenMovement, PenMovementType, PenPartner } from '../types/accounting';
 import { getTodayIsoDate } from '../utils/calculations';
+import { LuxuryModal } from './LuxuryModal';
 
 interface PenFormModalProps {
   initialPen?: Pen;
@@ -123,33 +124,19 @@ export const PenFormModal: React.FC<PenFormModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={initialPen ? `تعديل ${initialPen.name}` : 'إضافة حوش جديد'}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    <LuxuryModal
+      title={initialPen ? `تعديل بيانات ${initialPen.name}` : 'فتح حوش جديد'}
+      subtitle="إدارة المربي والممولين ونسبة توزيع الأرباح ومدة الدورة"
+      icon={<Warehouse className="w-5 h-5" />}
+      size="lg"
+      onClose={onClose}
     >
-      <div className="bg-white w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl border border-[#E6E2DA] max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E2DA]">
-          <h2 className="text-base font-bold text-[#141917]">
-            {initialPen ? `تعديل بيانات ${initialPen.name}` : 'فتح حوش جديد'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق النافذة"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#F1EFE9] text-[#5C635E] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
-              {error}
-            </div>
-          )}
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
+            {error}
+          </div>
+        )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
@@ -356,8 +343,7 @@ export const PenFormModal: React.FC<PenFormModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </LuxuryModal>
   );
 };
 
@@ -427,33 +413,19 @@ export const MovementFormModal: React.FC<MovementFormModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={initialMovement ? 'تعديل حركة الحوش' : `إضافة حركة في ${pen.name}`}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    <LuxuryModal
+      title={initialMovement ? 'تعديل الحركة' : `تسجيل حركة — ${pen.name}`}
+      subtitle="يتم تحديث رأس المال ومتوسط تكلفة النعجة والأرباح فوراً"
+      icon={<Layers className="w-5 h-5" />}
+      size="sm"
+      onClose={onClose}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E6E2DA] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E2DA]">
-          <h2 className="text-base font-bold text-[#141917]">
-            {initialMovement ? 'تعديل الحركة' : `تسجيل حركة — ${pen.name}`}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#F1EFE9] text-[#5C635E] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
-              {error}
-            </div>
-          )}
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
+            {error}
+          </div>
+        )}
 
           <div>
             <label htmlFor="mv-type" className="block text-xs font-semibold text-[#141917] mb-1.5">
@@ -572,7 +544,6 @@ export const MovementFormModal: React.FC<MovementFormModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </LuxuryModal>
   );
 };

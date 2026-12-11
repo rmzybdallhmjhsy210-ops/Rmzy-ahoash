@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Edit3, Phone, Plus, Search, Share2, Trash2, Users, X } from 'lucide-react';
+import { Edit3, Phone, Plus, Search, Share2, Trash2, Users } from 'lucide-react';
 import { DebtAccount, DebtTransaction, DebtTxType } from '../types/accounting';
 import {
   calculateDebtAccountMetrics,
@@ -11,6 +11,7 @@ import {
   formatArabicDate,
   formatMoney,
 } from '../utils/formatters';
+import { ConfirmDeleteModal, LuxuryModal } from './LuxuryModal';
 import { StatementShareModal } from './StatementShareModal';
 
 interface DebtsViewProps {
@@ -40,7 +41,8 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const [editingTx, setEditingTx] = useState<DebtTransaction | null>(null);
   const [defaultTxType, setDefaultTxType] = useState<DebtTxType>('given');
   const [showShareModal, setShowShareModal] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState<DebtAccount | null>(null);
+  const [deletingTx, setDeletingTx] = useState<DebtTransaction | null>(null);
 
   let totalOwedToMe = 0;
   let totalIOwe = 0;
@@ -265,41 +267,14 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(activeAccount.id)}
+                      onClick={() => setConfirmDeleteAccount(activeAccount)}
                       aria-label={`حذف حساب ${activeAccount.personName}`}
-                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-pointer"
+                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
-
-                {confirmDeleteId === activeAccount.id && (
-                  <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-[#B91C1C]">
-                      تأكيد حذف حساب {activeAccount.personName}؟
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E6E2DA] text-xs font-semibold cursor-pointer"
-                      >
-                        تراجع
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDeleteAccount(activeAccount.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="min-h-[34px] px-3 py-1 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold cursor-pointer"
-                      >
-                        حذف الحساب
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#F1EFE9]">
                   <button
@@ -389,16 +364,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
-                                onUpdateAccount({
-                                  ...activeAccount,
-                                  transactions: activeAccount.transactions.filter(
-                                    (t) => t.id !== tx.id
-                                  ),
-                                })
-                              }
+                              onClick={() => setDeletingTx(tx)}
                               aria-label={`حذف معاملة ${tx.note || tx.amount}`}
-                              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-pointer"
+                              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -483,6 +451,33 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           onClose={() => setShowShareModal(false)}
         />
       )}
+
+      {confirmDeleteAccount && (
+        <ConfirmDeleteModal
+          title={`حذف حساب ${confirmDeleteAccount.personName}`}
+          message={`هل أنت متأكد من حذف حساب «${confirmDeleteAccount.personName}» وجميع معاملاته نهائياً؟ سيتم تحديث صافي الديون فوراً.`}
+          confirmLabel="حذف الحساب"
+          onConfirm={() => onDeleteAccount(confirmDeleteAccount.id)}
+          onClose={() => setConfirmDeleteAccount(null)}
+        />
+      )}
+
+      {deletingTx && activeAccount && (
+        <ConfirmDeleteModal
+          title="حذف المعاملة المالية"
+          message={`هل تريد حذف معاملة (${formatMoney(deletingTx.amount, currency)})${
+            deletingTx.note ? ` — ${deletingTx.note}` : ''
+          }؟ سيتم تحديث صافي الرصيد فوراً.`}
+          confirmLabel="حذف المعاملة"
+          onConfirm={() =>
+            onUpdateAccount({
+              ...activeAccount,
+              transactions: activeAccount.transactions.filter((t) => t.id !== deletingTx.id),
+            })
+          }
+          onClose={() => setDeletingTx(null)}
+        />
+      )}
     </div>
   );
 };
@@ -507,33 +502,19 @@ const DebtAccountModal: React.FC<{
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={initialAccount ? 'تعديل حساب الدين' : 'فتح حساب دين جديد'}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    <LuxuryModal
+      title={initialAccount ? 'تعديل بيانات الحساب' : 'إضافة حساب شخص / جهة'}
+      subtitle="متابعة الذمم المالية والسلف والسداد"
+      icon={<Users className="w-5 h-5" />}
+      size="sm"
+      onClose={onClose}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E6E2DA] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E2DA]">
-          <h2 className="text-base font-bold text-[#141917]">
-            {initialAccount ? 'تعديل بيانات الحساب' : 'إضافة حساب شخص / جهة'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#F1EFE9] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
-              {error}
-            </div>
-          )}
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
+            {error}
+          </div>
+        )}
           <div>
             <label htmlFor="debt-person" className="block text-xs font-semibold text-[#141917] mb-1.5">
               اسم الشخص أو المؤسسة
@@ -588,8 +569,7 @@ const DebtAccountModal: React.FC<{
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </LuxuryModal>
   );
 };
 
@@ -622,33 +602,19 @@ const DebtTxModal: React.FC<{
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={initialTx ? 'تعديل معاملة دين' : 'تسجيل معاملة دين'}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    <LuxuryModal
+      title={initialTx ? 'تعديل المعاملة' : 'تسجيل معاملة مالية'}
+      subtitle="يُعاد حساب صافي الموقف والديون فور الحفظ"
+      icon={<Users className="w-5 h-5" />}
+      size="sm"
+      onClose={onClose}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[#E6E2DA] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E2DA]">
-          <h2 className="text-base font-bold text-[#141917]">
-            {initialTx ? 'تعديل المعاملة' : 'تسجيل معاملة مالية'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#F1EFE9] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
-              {error}
-            </div>
-          )}
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {error && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C]">
+            {error}
+          </div>
+        )}
 
           <div>
             <label htmlFor="dtx-type" className="block text-xs font-semibold text-[#141917] mb-1.5">
@@ -725,7 +691,6 @@ const DebtTxModal: React.FC<{
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </LuxuryModal>
   );
 };
