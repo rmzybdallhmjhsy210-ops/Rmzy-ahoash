@@ -21,8 +21,26 @@ import {
 } from './calculations';
 import { formatMoney } from './formatters';
 
+let lastTimestamp = 0;
+
+function nextTimestamp(): number {
+  const now = Date.now();
+  lastTimestamp = now > lastTimestamp ? now : lastTimestamp + 1;
+  return lastTimestamp;
+}
+
+function pickLatestByCreatedAt<T extends { createdAt: number }>(items: T[]): T | undefined {
+  let latest: T | undefined;
+  for (const item of items) {
+    if (!latest || item.createdAt >= latest.createdAt) {
+      latest = item;
+    }
+  }
+  return latest;
+}
+
 function createId(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  return `${prefix}-${nextTimestamp()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export interface ChatExecutionOutput {
@@ -285,8 +303,7 @@ function applySingleClause(
         replyLines.push(`⚠️ لا توجد حركة مطابقة لحذفها في ${pen.name}.`);
         return;
       }
-      // Sort by createdAt descending to pick the latest matching movement
-      const targetMv = [...candidates].sort((a, b) => b.createdAt - a.createdAt)[0];
+      const targetMv = pickLatestByCreatedAt(candidates)!;
       pen.movements = pen.movements.filter((m) => m.id !== targetMv.id);
       touchedPenIds.add(pen.id);
       replyLines.push(
@@ -302,7 +319,7 @@ function applySingleClause(
         replyLines.push(`⚠️ لا توجد دفعات شراء لحذفها في ${market.name}.`);
         return;
       }
-      const targetBatch = [...market.batches].sort((a, b) => b.createdAt - a.createdAt)[0];
+      const targetBatch = pickLatestByCreatedAt(market.batches)!;
       market.batches = market.batches.filter((b) => b.id !== targetBatch.id);
       const lm = calculateMarketLedgerMetrics(market);
       replyLines.push(
@@ -318,7 +335,7 @@ function applySingleClause(
         replyLines.push(`⚠️ لا توجد معاملات لحذفها في حساب ${debt.personName}.`);
         return;
       }
-      const targetTx = [...debt.transactions].sort((a, b) => b.createdAt - a.createdAt)[0];
+      const targetTx = pickLatestByCreatedAt(debt.transactions)!;
       debt.transactions = debt.transactions.filter((t) => t.id !== targetTx.id);
       const dm = calculateDebtAccountMetrics(debt);
       replyLines.push(
@@ -333,10 +350,11 @@ function applySingleClause(
       let bestPen: Pen | undefined;
       let bestMvCreated = -1;
       let bestMvId = '';
-      for (const p of nextPens) {
+      for (let i = nextPens.length - 1; i >= 0; i--) {
+        const p = nextPens[i];
         for (const mv of p.movements) {
           if (clause.targetMovementType && mv.type !== clause.targetMovementType) continue;
-          if (mv.createdAt > bestMvCreated) {
+          if (mv.createdAt >= bestMvCreated) {
             bestMvCreated = mv.createdAt;
             bestPen = p;
             bestMvId = mv.id;
@@ -432,7 +450,7 @@ function applySingleClause(
           replyLines.push(`⚠️ لا توجد حركات لتعديلها في ${pen.name}.`);
           return;
         }
-        const targetMv = [...candidates].sort((a, b) => b.createdAt - a.createdAt)[0];
+        const targetMv = pickLatestByCreatedAt(candidates)!;
         if (clause.editField === 'quantity') {
           targetMv.quantity = Math.max(1, Math.round(newVal));
           if (targetMv.amount > 0) targetMv.unitPrice = targetMv.amount / targetMv.quantity;
@@ -454,7 +472,7 @@ function applySingleClause(
 
       const debt = findDebtByName(nextDebts, lookupName);
       if (debt && debt.transactions.length > 0) {
-        const targetTx = [...debt.transactions].sort((a, b) => b.createdAt - a.createdAt)[0];
+        const targetTx = pickLatestByCreatedAt(debt.transactions)!;
         targetTx.amount = newVal;
         const dm = calculateDebtAccountMetrics(debt);
         replyLines.push(
@@ -473,10 +491,11 @@ function applySingleClause(
     let latestDebt: DebtAccount | undefined;
     let latestTxId = '';
 
-    for (const p of nextPens) {
+    for (let i = nextPens.length - 1; i >= 0; i--) {
+      const p = nextPens[i];
       for (const mv of p.movements) {
         if (clause.targetMovementType && mv.type !== clause.targetMovementType) continue;
-        if (mv.createdAt > latestCreatedAt) {
+        if (mv.createdAt >= latestCreatedAt) {
           latestCreatedAt = mv.createdAt;
           latestKind = 'pen';
           latestPen = p;
@@ -485,9 +504,10 @@ function applySingleClause(
       }
     }
     if (!clause.targetMovementType) {
-      for (const d of nextDebts) {
+      for (let i = nextDebts.length - 1; i >= 0; i--) {
+        const d = nextDebts[i];
         for (const tx of d.transactions) {
-          if (tx.createdAt > latestCreatedAt) {
+          if (tx.createdAt >= latestCreatedAt) {
             latestCreatedAt = tx.createdAt;
             latestKind = 'debt';
             latestDebt = d;
@@ -612,7 +632,7 @@ function applySingleClause(
         durationDays,
         startDate: null,
         movements: [],
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       };
 
       if (clause.amount && clause.amount > 0) {
@@ -624,7 +644,7 @@ function applySingleClause(
           quantity: 0,
           note: `رأس مال افتتاحي — ${ownerName}`,
           partnerId,
-          createdAt: Date.now(),
+          createdAt: nextTimestamp(),
         });
       }
 
@@ -644,7 +664,7 @@ function applySingleClause(
           quantity: 0,
           note: clause.note,
           partnerId: pen.partners[0]?.id,
-          createdAt: Date.now(),
+          createdAt: nextTimestamp(),
         });
         replyLines.push(`✅ تم تزويد رأس مال ${pen.name} بمبلغ ${formatMoney(clause.amount, currency)}.`);
       } else {
@@ -666,7 +686,7 @@ function applySingleClause(
         name: ledgerName,
         marketName: clause.marketName || ledgerName,
         batches: [],
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       };
       nextMarkets.unshift(ledger);
       replyLines.push(`✅ تم فتح دفتر سوق جديد باسم "${ledger.name}".`);
@@ -690,7 +710,7 @@ function applySingleClause(
         id: createId('debt'),
         personName: pName,
         transactions: [],
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       };
       nextDebts.unshift(account);
       replyLines.push(`✅ تم فتح حساب شخصي جديد باسم "${account.personName}".`);
@@ -722,7 +742,7 @@ function applySingleClause(
         durationDays: state.settings.defaultCycleDays || 60,
         startDate: null,
         movements: [],
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       };
       nextPens.unshift(pen);
       replyLines.push(`✅ تم فتح ${pen.name} تلقائياً.`);
@@ -749,7 +769,7 @@ function applySingleClause(
         quantity: 0,
         note: clause.note,
         partnerId: pen.partners[0]?.id,
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       });
       replyLines.push(`✅ تم إضافة تمويل/رأس مال ${formatMoney(amt, currency)} لحساب ${pen.name}.`);
     } else if (clause.intent === 'pen_purchase') {
@@ -766,7 +786,7 @@ function applySingleClause(
         quantity: qty,
         unitPrice: qty > 0 ? amt / qty : amt,
         note: clause.note,
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       });
       replyLines.push(
         `✅ تم تسجيل شراء ${qty} رأس في ${pen.name} بمبلغ ${formatMoney(amt, currency)}${qty > 0 ? ` (${formatMoney(amt / qty, currency, true)}/رأس)` : ''}.`
@@ -784,7 +804,7 @@ function applySingleClause(
         amount: amt,
         quantity: 0,
         note: clause.note,
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       });
       replyLines.push(`✅ تم خصم مصروف ${formatMoney(amt, currency)} على ${pen.name}.`);
     } else if (clause.intent === 'pen_sale') {
@@ -798,7 +818,7 @@ function applySingleClause(
         quantity: qty,
         unitPrice: qty > 0 ? amt / qty : amt,
         note: clause.note,
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       });
       replyLines.push(`✅ تم تسجيل بيع ${qty} رأس من ${pen.name} بمبلغ ${formatMoney(amt, currency)}.`);
     } else if (clause.intent === 'pen_mortality') {
@@ -810,7 +830,7 @@ function applySingleClause(
         amount: 0,
         quantity: qty,
         note: clause.note,
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       });
       replyLines.push(`✅ تم تسجيل نفوق/موت ${qty} رأس في ${pen.name} وتحديث متوسط سعر النعجة الحية.`);
     }
@@ -835,7 +855,7 @@ function applySingleClause(
         name: ledgerName,
         marketName: clause.marketName || ledgerName,
         batches: [],
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       };
       nextMarkets.unshift(ledger);
       replyLines.push(`✅ تم إنشاء دفتر سوق "${ledger.name}".`);
@@ -851,7 +871,7 @@ function applySingleClause(
         feesPerHead: clause.feesPerHead || 0,
         additionalExpenses: clause.additionalExpenses || 0,
         note: clause.note,
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       });
       const lm = calculateMarketLedgerMetrics(ledger);
       replyLines.push(
@@ -885,7 +905,7 @@ function applySingleClause(
         id: createId('debt'),
         personName: pName,
         transactions: [],
-        createdAt: Date.now(),
+        createdAt: nextTimestamp(),
       };
       nextDebts.unshift(account);
       replyLines.push(`✅ تم فتح حساب دين جديد باسم "${pName}".`);
@@ -897,7 +917,7 @@ function applySingleClause(
       date: todayIso,
       amount: amt,
       note: clause.note,
-      createdAt: Date.now(),
+      createdAt: nextTimestamp(),
     });
 
     const dm = calculateDebtAccountMetrics(account);
@@ -929,7 +949,7 @@ export function learnWordAndRetry(
           word: word.trim(),
           normalized: norm,
           category,
-          createdAt: Date.now(),
+          createdAt: nextTimestamp(),
         },
         ...state.learnedWords,
       ];

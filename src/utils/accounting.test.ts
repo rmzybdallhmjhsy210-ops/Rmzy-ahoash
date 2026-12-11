@@ -179,32 +179,40 @@ test('extracts clean entity names after باسم without preposition or filler p
 test('chat edit and delete commands update movements, entities, and recalculate totals', () => {
   let state = createInitialSeedState();
 
-  // Create حوش فتيني and record purchase + expense
-  let res = executeChatCommand(
-    state,
-    'أنشئ حوش جديد باسم فتيني برأس مال 60 ألف ثم شراء 20 نعجة ب 24000 و مصاريف علف 2000',
-    '2026-12-10'
-  );
-  state = res.nextState;
-  let fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
-  assert.ok(fatini, 'حوش فتيني should exist');
-  assert.equal(calculatePenMetrics(fatini).liveCount, 20);
-  assert.equal(calculatePenMetrics(fatini).purchaseCost, 24000);
+  // Simulate fast CI execution where multiple clauses occur within the exact same Date.now() ms
+  const origDateNow = Date.now;
+  Date.now = () => 1797000000000;
+  let res: ReturnType<typeof executeChatCommand>;
+  try {
+    // Create حوش فتيني and record purchase + expense
+    res = executeChatCommand(
+      state,
+      'أنشئ حوش جديد باسم فتيني برأس مال 60 ألف ثم شراء 20 نعجة ب 24000 و مصاريف علف 2000',
+      '2026-12-10'
+    );
+    state = res.nextState;
+    let fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
+    assert.ok(fatini, 'حوش فتيني should exist');
+    assert.equal(calculatePenMetrics(fatini).liveCount, 20);
+    assert.equal(calculatePenMetrics(fatini).purchaseCost, 24000);
 
-  // Edit latest movement amount globally ("عدّل مبلغ آخر حركة إلى 5000")
-  res = executeChatCommand(state, 'عدّل مبلغ آخر حركة إلى 5000', '2026-12-10');
-  state = res.nextState;
-  fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
-  assert.equal(calculatePenMetrics(fatini).totalExpenses, 5000);
-  assert.equal(calculatePenMetrics(fatini).capitalBalance, 60000 - 24000 - 5000);
+    // Edit latest movement amount globally ("عدّل مبلغ آخر حركة إلى 5000")
+    res = executeChatCommand(state, 'عدّل مبلغ آخر حركة إلى 5000', '2026-12-10');
+    state = res.nextState;
+    fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
+    assert.equal(calculatePenMetrics(fatini).totalExpenses, 5000);
+    assert.equal(calculatePenMetrics(fatini).capitalBalance, 60000 - 24000 - 5000);
 
-  // Delete purchase movement from حساب فتيني ("احذف عملية شراء النعاج من حساب فتيني")
-  res = executeChatCommand(state, 'احذف عملية شراء النعاج من حساب فتيني', '2026-12-10');
-  state = res.nextState;
-  fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
-  assert.equal(calculatePenMetrics(fatini).liveCount, 0);
-  assert.equal(calculatePenMetrics(fatini).purchaseCost, 0);
-  assert.equal(calculatePenMetrics(fatini).capitalBalance, 60000 - 5000);
+    // Delete purchase movement from حساب فتيني ("احذف عملية شراء النعاج من حساب فتيني")
+    res = executeChatCommand(state, 'احذف عملية شراء النعاج من حساب فتيني', '2026-12-10');
+    state = res.nextState;
+    fatini = state.pens.find((p) => p.name === 'حوش فتيني')!;
+    assert.equal(calculatePenMetrics(fatini).liveCount, 0);
+    assert.equal(calculatePenMetrics(fatini).purchaseCost, 0);
+    assert.equal(calculatePenMetrics(fatini).capitalBalance, 60000 - 5000);
+  } finally {
+    Date.now = origDateNow;
+  }
 
   // Edit entity name & duration
   res = executeChatCommand(state, 'عدّل اسم حوش فتيني إلى حوش الفجر', '2026-12-10');
